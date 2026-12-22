@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import {
   Comanda,
   ComandaStatus,
@@ -210,6 +210,17 @@ export class PaymentsService {
     return this.serialize(intent);
   }
 
+  private async respostaJaAprovado(tenantId: string, intent: PaymentIntent) {
+    return {
+      ...this.serialize(intent),
+      mensagem: 'Pagamento já estava aprovado',
+      comanda:
+        intent.purpose === 'comanda' && intent.comandaId
+          ? await this.comandasService.findOne(tenantId, intent.comandaId)
+          : null,
+    };
+  }
+
   /** Confirma intenção (webhook do PSP, SoftPOS SDK ou simulação demo) */
   async confirm(
     tenantId: string,
@@ -221,14 +232,7 @@ export class PaymentsService {
     if (!intent) throw new NotFoundException('Pagamento não encontrado');
 
     if (intent.status === PaymentIntentStatus.APPROVED) {
-      return {
-        ...this.serialize(intent),
-        mensagem: 'Pagamento já estava aprovado',
-        comanda:
-          intent.purpose === 'comanda' && intent.comandaId
-            ? await this.comandasService.findOne(tenantId, intent.comandaId)
-            : null,
-      };
+      return this.respostaJaAprovado(tenantId, intent);
     }
 
     if (
@@ -262,7 +266,28 @@ export class PaymentsService {
 
     intent.status = PaymentIntentStatus.APPROVED;
     intent.approvedAt = new Date();
-    await this.intentsRepo.save(intent);
+    // Só a primeira confirmação aprova (webhook e consulta podem chegar juntos)
+    const claimed = await this.intentsRepo.update(
+      {
+        id: intent.id,
+        status: In([
+          PaymentIntentStatus.PENDING,
+          PaymentIntentStatus.AWAITING_CUSTOMER,
+        ]),
+      },
+      {
+        status: intent.status,
+        approvedAt: intent.approvedAt,
+        providerRef: intent.providerRef,
+      },
+    );
+    if (!claimed.affected) {
+      const atual = await this.intentsRepo.findOneByOrFail({ id: intent.id });
+      if (atual.status !== PaymentIntentStatus.APPROVED) {
+        throw new BadRequestException(`Pagamento em status ${atual.status}`);
+      }
+      return this.respostaJaAprovado(tenantId, atual);
+    }
 
     if (intent.purpose === 'recharge' || !intent.comandaId) {
       return {

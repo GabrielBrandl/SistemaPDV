@@ -1,0 +1,292 @@
+/**
+ * Cobrança dupla de comanda, pedido e pagamento eletrônico.
+ * Precisa de um PostgreSQL vazio e descartável (o schema é recriado):
+ *   TEST_DATABASE_URL=postgres://... npm test
+ * Sem a variável, estes testes são pulados.
+ */
+import { randomUUID } from 'crypto';
+import { DataSource } from 'typeorm';
+import { CardsService } from '../cards/cards.service';
+import {
+  Card,
+  CardStatus,
+  Comanda,
+  ComandaItem,
+  ComandaPayment,
+  ComandaStatus,
+  Event,
+  EventStatus,
+  Order,
+  OrderItem,
+  OrderStatus,
+  PaymentIntent,
+  PaymentIntentChannel,
+  PaymentIntentStatus,
+  PaymentMethod,
+  Product,
+  Recharge,
+  SaldoReserve,
+  Tenant,
+  Transaction,
+} from '../database/entities';
+import { entityList } from '../database/entities/entity-list';
+import { OrdersService } from '../orders/orders.service';
+import { PaymentsService } from '../payments/payments.service';
+import { ComandasService } from './comandas.service';
+
+// O pacote uuid é só ESM e o Jest daqui roda em CommonJS
+jest.mock('uuid', () => ({ v4: () => randomUUID() }));
+
+const url = process.env.TEST_DATABASE_URL;
+const descreve = url ? describe : describe.skip;
+const SCHEMA = 'teste_cobranca';
+
+descreve('Cobrança dupla', () => {
+  let ds: DataSource;
+  let comandas: ComandasService;
+  let orders: OrdersService;
+  let payments: PaymentsService;
+  let tenantId: string;
+  let eventId: string;
+  let produtoId: string;
+  let seq = 0;
+
+  beforeAll(async () => {
+    const admin = await new DataSource({ type: 'postgres', url }).initialize();
+    await admin.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
+    await admin.destroy();
+
+    ds = await new DataSource({
+      type: 'postgres',
+      url,
+      schema: SCHEMA,
+      entities: entityList,
+      synchronize: true,
+      dropSchema: true,
+    }).initialize();
+
+    const stub = {
+      log: jest.fn(),
+      emitEvent: jest.fn(),
+      printOrderPaid: jest.fn(),
+    } as never;
+    const cards = new CardsService(
+      ds.getRepository(Card),
+      ds.getRepository(Recharge),
+      ds.getRepository(SaldoReserve),
+      ds.getRepository(Transaction),
+      ds.getRepository(PaymentIntent),
+      ds.getRepository(Event),
+      ds,
+      stub,
+      stub,
+      stub,
+      stub,
+    );
+    comandas = new ComandasService(
+      ds.getRepository(Comanda),
+      ds.getRepository(ComandaItem),
+      ds.getRepository(ComandaPayment),
+      ds.getRepository(Product),
+      cards,
+      stub,
+    );
+    orders = new OrdersService(
+      ds.getRepository(Order),
+      ds.getRepository(OrderItem),
+      ds.getRepository(Product),
+      cards,
+      stub,
+      stub,
+    );
+    payments = new PaymentsService(
+      ds.getRepository(PaymentIntent),
+      ds.getRepository(Comanda),
+      comandas,
+      stub,
+      stub,
+    );
+
+    tenantId = (
+      await ds.getRepository(Tenant).save({ nome: 'Teste', slug: 'teste' })
+    ).id;
+    eventId = (
+      await ds.getRepository(Event).save({
+        tenantId,
+        nome: 'Evento',
+        dataInicio: new Date(),
+        dataFim: new Date(Date.now() + 86_400_000),
+        status: EventStatus.ACTIVE,
+      })
+    ).id;
+    produtoId = (
+      await ds.getRepository(Product).save({
+        tenantId,
+        eventId,
+        nome: 'Produto',
+        preco: 30,
+        ativo: true,
+      } as Partial<Product>)
+    ).id;
+
+    // Abre as conexões antes, para os toques simultâneos disputarem de verdade
+    await Promise.all(
+      Array.from({ length: 10 }, () => ds.query('SELECT pg_sleep(0.1)')),
+    );
+  }, 60_000);
+
+  afterAll(async () => {
+    await ds?.destroy();
+  });
+
+  /** Cartão com saldo e comanda aberta de R$ 30 */
+  const cenario = async (saldo = 100) => {
+    const card = await ds.getRepository(Card).save({
+      tenantId,
+      eventId,
+      uidNfc: `UID${++seq}`,
+      saldo,
+      status: CardStatus.ACTIVE,
+    });
+    const comanda = await ds.getRepository(Comanda).save({
+      tenantId,
+      cardId: card.id,
+      eventId,
+      numero: seq,
+      status: ComandaStatus.OPEN,
+    });
+    await comandas.addItems(tenantId, comanda.id, {
+      itens: [{ produto_id: produtoId, qtd: 1 }],
+    });
+    return { card, comanda };
+  };
+
+  const pedido = async () => {
+    const order = await orders.create(tenantId, {});
+    await orders.addItems(tenantId, order.id, {
+      itens: [{ produto_id: produtoId, qtd: 1 }],
+    });
+    return order;
+  };
+
+  const saldoDe = async (id: string) =>
+    Number((await ds.getRepository(Card).findOneByOrFail({ id })).saldo);
+  const pagar = (id: string, ...pagamentos: [PaymentMethod, number][]) =>
+    comandas.pay(tenantId, id, {
+      pagamentos: pagamentos.map(([forma, valor]) => ({ forma, valor })),
+    });
+  const sucessos = (r: PromiseSettledResult<unknown>[]) =>
+    r.filter((x) => x.status === 'fulfilled').length;
+  const { SALDO_PULSEIRA, DINHEIRO, PIX } = PaymentMethod;
+
+  it('cobra a comanda uma vez só em toques simultâneos', async () => {
+    const { card, comanda } = await cenario();
+    const r = await Promise.allSettled(
+      Array.from({ length: 5 }, () => pagar(comanda.id, [SALDO_PULSEIRA, 30])),
+    );
+    expect(sucessos(r)).toBe(1);
+    expect(await saldoDe(card.id)).toBe(70);
+    const pagos = await ds
+      .getRepository(ComandaPayment)
+      .countBy({ comandaId: comanda.id });
+    expect(pagos).toBe(1);
+  });
+
+  it('aceita pagamentos parciais simultâneos só até o total', async () => {
+    const { card, comanda } = await cenario();
+    const r = await Promise.allSettled(
+      Array.from({ length: 5 }, () => pagar(comanda.id, [SALDO_PULSEIRA, 15])),
+    );
+    expect(sucessos(r)).toBe(2);
+    expect(await saldoDe(card.id)).toBe(70);
+    const c = await comandas.findOne(tenantId, comanda.id);
+    expect(c.status).toBe(ComandaStatus.PAID);
+    expect(c.total_pago).toBe(30);
+  });
+
+  it('desfaz tudo quando uma parte do pagamento falha', async () => {
+    const { card, comanda } = await cenario(20);
+    await expect(
+      pagar(comanda.id, [SALDO_PULSEIRA, 15], [SALDO_PULSEIRA, 15]),
+    ).rejects.toThrow('insuficiente');
+    expect(await saldoDe(card.id)).toBe(20);
+    const c = await comandas.findOne(tenantId, comanda.id);
+    expect(c.pagamentos).toHaveLength(0);
+    expect(c.restante).toBe(30);
+  });
+
+  it('não deixa comanda paga voltar a aberta nem ser cancelada', async () => {
+    for (let i = 0; i < 10; i++) {
+      const { card, comanda } = await cenario();
+      const [pago] = await Promise.allSettled([
+        pagar(comanda.id, [SALDO_PULSEIRA, 30]),
+        i % 2
+          ? comandas.cancel(tenantId, comanda.id)
+          : comandas.addItems(tenantId, comanda.id, {
+              itens: [{ produto_id: produtoId, qtd: 1 }],
+            }),
+      ]);
+      const c = await comandas.findOne(tenantId, comanda.id);
+      const cobrado = 100 - (await saldoDe(card.id));
+      expect(cobrado).toBe(pago.status === 'fulfilled' ? 30 : 0);
+      expect(c.total_pago).toBe(cobrado);
+      if (c.total === cobrado) expect(c.status).toBe(ComandaStatus.PAID);
+      if (c.status === ComandaStatus.CANCELLED) expect(cobrado).toBe(0);
+      const itens = c.itens.reduce((s, x) => s + x.total, 0);
+      expect(c.total).toBe(itens);
+    }
+  });
+
+  it('registra uma vez só o mesmo PIX confirmado em paralelo', async () => {
+    const { comanda } = await cenario();
+    const intent = await ds.getRepository(PaymentIntent).save({
+      tenantId,
+      purpose: 'comanda',
+      comandaId: comanda.id,
+      channel: PaymentIntentChannel.PIX,
+      forma: PIX,
+      valor: 10,
+      status: PaymentIntentStatus.AWAITING_CUSTOMER,
+      provider: 'demo',
+    });
+    await Promise.all(
+      Array.from({ length: 3 }, () =>
+        payments.confirm(tenantId, intent.id, {}),
+      ),
+    );
+    const c = await comandas.findOne(tenantId, comanda.id);
+    expect(c.total_pago).toBe(10);
+    expect(c.pagamentos).toHaveLength(1);
+  });
+
+  it('cobra o pedido uma vez só em fechamentos simultâneos', async () => {
+    const { card } = await cenario();
+    const order = await pedido();
+    const r = await Promise.allSettled(
+      Array.from({ length: 5 }, () =>
+        orders.checkout(tenantId, order.id, {
+          card_uid: card.uidNfc,
+          pdv_id: 'teste',
+        } as never),
+      ),
+    );
+    expect(sucessos(r)).toBe(1);
+    expect(await saldoDe(card.id)).toBe(70);
+    const pago = await orders.findOne(tenantId, order.id);
+    expect(pago.status).toBe(OrderStatus.PAID);
+    expect(pago.cardId).toBe(card.id);
+  });
+
+  it('atende muitos pagamentos ao mesmo tempo sem travar', async () => {
+    const cenarios: Awaited<ReturnType<typeof cenario>>[] = [];
+    for (let i = 0; i < 30; i++) cenarios.push(await cenario());
+    await Promise.all(
+      cenarios.map(({ comanda }, i) =>
+        pagar(comanda.id, [i % 2 ? SALDO_PULSEIRA : DINHEIRO, 30]),
+      ),
+    );
+    for (const { card } of cenarios.filter((_, i) => i % 2)) {
+      expect(await saldoDe(card.id)).toBe(70);
+    }
+  }, 20_000);
+});

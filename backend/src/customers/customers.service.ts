@@ -286,7 +286,14 @@ export class CustomersService {
       card.sessionToken = token;
       card.status = CardStatus.ACTIVE;
       if (eventId) card.eventId = eventId;
-      await this.cardsRepo.save(card);
+      // Sem o saldo: salvar o cartão inteiro regravaria um valor antigo
+      await this.cardsRepo.update(card.id, {
+        customerId: card.customerId,
+        clienteNome: card.clienteNome,
+        sessionToken: card.sessionToken,
+        status: card.status,
+        eventId: card.eventId,
+      });
     }
 
     // Abre ou retoma comanda via fluxo NFC (já existente)
