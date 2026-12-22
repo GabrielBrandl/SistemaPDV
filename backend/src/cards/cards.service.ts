@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, LessThan, Repository } from 'typeorm';
+import { DataSource, EntityManager, LessThan, Repository } from 'typeorm';
 import {
   Card,
   CardStatus,
@@ -38,6 +38,9 @@ import { SoftPosProvider } from '../payments/softpos.provider';
 
 const RESERVE_TTL_MS = 60_000;
 
+/** Arredonda para centavos (evita sobras de ponto flutuante). */
+const centavos = (valor: number) => Math.round(valor * 100) / 100;
+
 @Injectable()
 export class CardsService {
   constructor(
@@ -62,9 +65,13 @@ export class CardsService {
     return uid.replace(/:/g, '').toUpperCase();
   }
 
-  async findByUid(tenantId: string, uid: string): Promise<Card> {
+  async findByUid(
+    tenantId: string,
+    uid: string,
+    manager: EntityManager = this.dataSource.manager,
+  ): Promise<Card> {
     const normalized = this.normalizeUid(uid);
-    const card = await this.cardsRepo.findOne({
+    const card = await manager.findOne(Card, {
       where: [
         { tenantId, uidNfc: uid },
         { tenantId, uidNfc: normalized },
@@ -77,8 +84,39 @@ export class CardsService {
     return card;
   }
 
-  async expireOldReserves(cardId: string) {
-    await this.reservesRepo.update(
+  /**
+   * Executa `fn` em uma transação com a linha do cartão travada (FOR UPDATE).
+   * Toda alteração de saldo ou de reserva passa por aqui: o saldo é lido depois
+   * da trava, então operações simultâneas no mesmo cartão entram em fila.
+   * Com `outer`, participa da transação de quem chamou (ex.: pagar comanda).
+   */
+  private withLockedCard<T>(
+    cardId: string,
+    fn: (card: Card, manager: EntityManager) => Promise<T>,
+    outer?: EntityManager,
+  ): Promise<T> {
+    const run = async (manager: EntityManager) =>
+      fn(await this.lockCard(manager, cardId), manager);
+    return outer ? run(outer) : this.dataSource.transaction(run);
+  }
+
+  private async lockCard(manager: EntityManager, cardId: string): Promise<Card> {
+    const card = await manager.findOne(Card, {
+      where: { id: cardId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!card) {
+      throw new NotFoundException('Cartão não encontrado');
+    }
+    return card;
+  }
+
+  async expireOldReserves(
+    cardId: string,
+    manager: EntityManager = this.dataSource.manager,
+  ) {
+    await manager.update(
+      SaldoReserve,
       {
         cardId,
         status: ReserveStatus.ACTIVE,
@@ -88,17 +126,23 @@ export class CardsService {
     );
   }
 
-  async getReservedAmount(cardId: string): Promise<number> {
-    await this.expireOldReserves(cardId);
-    const reserves = await this.reservesRepo.find({
+  async getReservedAmount(
+    cardId: string,
+    manager: EntityManager = this.dataSource.manager,
+  ): Promise<number> {
+    await this.expireOldReserves(cardId, manager);
+    const reserves = await manager.find(SaldoReserve, {
       where: { cardId, status: ReserveStatus.ACTIVE },
     });
     return reserves.reduce((sum, r) => sum + Number(r.valor), 0);
   }
 
-  async getAvailableBalance(card: Card): Promise<number> {
-    const reserved = await this.getReservedAmount(card.id);
-    return Number(card.saldo) - reserved;
+  async getAvailableBalance(
+    card: Card,
+    manager: EntityManager = this.dataSource.manager,
+  ): Promise<number> {
+    const reserved = await this.getReservedAmount(card.id, manager);
+    return centavos(Number(card.saldo) - reserved);
   }
 
   async getStatus(tenantId: string, uid: string) {
@@ -313,147 +357,161 @@ export class CardsService {
       if (Math.abs(Number(intent.valor) - Number(dto.valor)) > 0.009) {
         throw new BadRequestException('Valor diverge do pagamento aprovado');
       }
-      const already = await this.rechargesRepo.findOne({
-        where: { paymentIntentId: intent.id },
-      });
-      if (already) {
-        throw new BadRequestException('Esta recarga já foi creditada');
-      }
     }
+    const intentId = intent.id;
 
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-    try {
-      card.saldo = Number(card.saldo) + dto.valor;
-      await queryRunner.manager.save(card);
-
-      const recharge = this.rechargesRepo.create({
-        cardId: card.id,
-        valor: dto.valor,
-        formaPagamento: dto.forma_pagamento,
-        status: 'completed',
-        paymentIntentId: intent!.id,
-        operadorId: operadorId ?? null,
-      });
-      await queryRunner.manager.save(recharge);
-
-      const transaction = this.transactionsRepo.create({
-        cardId: card.id,
-        valor: dto.valor,
-        tipo: TransactionType.CREDIT,
-        gateway: dto.forma_pagamento,
-        status: TransactionStatus.COMPLETED,
-      });
-      await queryRunner.manager.save(transaction);
-
-      await queryRunner.commitTransaction();
-
-      if (cashSessionId && dto.forma_pagamento === 'dinheiro') {
-        await this.cash.addMovement(cashSessionId, {
-          tipo: CashMovementType.RECHARGE,
-          valor: dto.valor,
-          forma: 'dinheiro',
-          referenciaTipo: 'recharge',
-          referenciaId: recharge.id,
-          operadorId,
-          isEntrada: true,
+    const { saldo, rechargeId } = await this.withLockedCard(
+      card.id,
+      async (locked, manager) => {
+        if (locked.status !== CardStatus.ACTIVE) {
+          throw new BadRequestException('Cartão bloqueado ou inativo');
+        }
+        // Verificado com o cartão travado: o mesmo pagamento só credita uma vez
+        const already = await manager.findOne(Recharge, {
+          where: { paymentIntentId: intentId },
         });
-      }
+        if (already) {
+          throw new BadRequestException('Esta recarga já foi creditada');
+        }
 
-      await this.audit.log({
-        tenantId,
-        actorUserId: operadorId,
-        acao: 'card.recharge',
-        entidadeTipo: 'card',
-        entidadeId: card.id,
-        depois: {
-          valor: dto.valor,
-          forma: dto.forma_pagamento,
-          payment_intent_id: intent!.id,
-          saldo: Number(card.saldo),
-        },
+        const novoSaldo = centavos(Number(locked.saldo) + dto.valor);
+        await manager.update(Card, locked.id, { saldo: novoSaldo });
+
+        const recharge = await manager.save(
+          this.rechargesRepo.create({
+            cardId: locked.id,
+            valor: dto.valor,
+            formaPagamento: dto.forma_pagamento,
+            status: 'completed',
+            paymentIntentId: intentId,
+            operadorId: operadorId ?? null,
+          }),
+        );
+        await manager.save(
+          this.transactionsRepo.create({
+            cardId: locked.id,
+            valor: dto.valor,
+            tipo: TransactionType.CREDIT,
+            gateway: dto.forma_pagamento,
+            status: TransactionStatus.COMPLETED,
+          }),
+        );
+        return { saldo: novoSaldo, rechargeId: recharge.id };
+      },
+    );
+
+    if (cashSessionId && dto.forma_pagamento === 'dinheiro') {
+      await this.cash.addMovement(cashSessionId, {
+        tipo: CashMovementType.RECHARGE,
+        valor: dto.valor,
+        forma: 'dinheiro',
+        referenciaTipo: 'recharge',
+        referenciaId: rechargeId,
+        operadorId,
+        isEntrada: true,
       });
-
-      return {
-        card_id: card.id,
-        uid: card.uidNfc,
-        saldo: Number(card.saldo),
-        recharge_id: recharge.id,
-        payment_intent_id: intent!.id,
-      };
-    } catch (e) {
-      await queryRunner.rollbackTransaction();
-      throw e;
-    } finally {
-      await queryRunner.release();
-    }
-  }
-
-  async reserve(tenantId: string, uid: string, dto: ReserveDto) {
-    const card = await this.findByUid(tenantId, uid);
-    if (card.status !== CardStatus.ACTIVE) {
-      throw new BadRequestException('Cartão bloqueado ou inativo');
     }
 
-    const saldoAnterior = await this.getAvailableBalance(card);
-    if (saldoAnterior < dto.valor) {
-      throw new BadRequestException('Saldo insuficiente');
-    }
-
-    const reserve = this.reservesRepo.create({
-      cardId: card.id,
-      valor: dto.valor,
-      transacaoId: dto.transacao_id,
-      pdvId: dto.pdv_id ?? null,
-      expiraEm: new Date(Date.now() + RESERVE_TTL_MS),
-      status: ReserveStatus.ACTIVE,
+    await this.audit.log({
+      tenantId,
+      actorUserId: operadorId,
+      acao: 'card.recharge',
+      entidadeTipo: 'card',
+      entidadeId: card.id,
+      depois: {
+        valor: dto.valor,
+        forma: dto.forma_pagamento,
+        payment_intent_id: intentId,
+        saldo,
+      },
     });
-    const saved = await this.reservesRepo.save(reserve);
 
     return {
-      reserva_id: saved.id,
-      saldo_anterior: saldoAnterior,
-      saldo_apos: saldoAnterior - dto.valor,
-      expira_em: saved.expiraEm,
+      card_id: card.id,
+      uid: card.uidNfc,
+      saldo,
+      recharge_id: rechargeId,
+      payment_intent_id: intentId,
     };
   }
 
-  async confirm(tenantId: string, uid: string, dto: ConfirmDto) {
-    const card = await this.findByUid(tenantId, uid);
-    const reserve = await this.reservesRepo.findOne({
-      where: { id: dto.reserva_id, cardId: card.id },
-    });
+  async reserve(
+    tenantId: string,
+    uid: string,
+    dto: ReserveDto,
+    outer?: EntityManager,
+  ) {
+    const { id } = await this.findByUid(tenantId, uid, outer);
 
-    if (!reserve || reserve.status !== ReserveStatus.ACTIVE) {
-      throw new BadRequestException('Reserva inválida ou expirada');
-    }
-    if (reserve.expiraEm < new Date()) {
-      reserve.status = ReserveStatus.EXPIRED;
-      await this.reservesRepo.save(reserve);
-      throw new BadRequestException('Reserva expirada');
-    }
+    return this.withLockedCard(id, async (card, manager) => {
+      if (card.status !== CardStatus.ACTIVE) {
+        throw new BadRequestException('Cartão bloqueado ou inativo');
+      }
 
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-    try {
-      card.saldo = Number(card.saldo) - Number(reserve.valor);
-      await queryRunner.manager.save(card);
+      const saldoAnterior = await this.getAvailableBalance(card, manager);
+      if (saldoAnterior < dto.valor) {
+        throw new BadRequestException('Saldo insuficiente');
+      }
 
-      reserve.status = ReserveStatus.CONFIRMED;
-      await queryRunner.manager.save(reserve);
+      const saved = await manager.save(
+        this.reservesRepo.create({
+          cardId: card.id,
+          valor: dto.valor,
+          transacaoId: dto.transacao_id,
+          pdvId: dto.pdv_id ?? null,
+          expiraEm: new Date(Date.now() + RESERVE_TTL_MS),
+          status: ReserveStatus.ACTIVE,
+        }),
+      );
 
-      const transaction = this.transactionsRepo.create({
-        cardId: card.id,
-        valor: reserve.valor,
-        tipo: TransactionType.DEBIT,
-        gateway: 'nfc_pulseira',
-        status: TransactionStatus.COMPLETED,
+      return {
+        reserva_id: saved.id,
+        saldo_anterior: saldoAnterior,
+        saldo_apos: centavos(saldoAnterior - dto.valor),
+        expira_em: saved.expiraEm,
+      };
+    }, outer);
+  }
+
+  async confirm(
+    tenantId: string,
+    uid: string,
+    dto: ConfirmDto,
+    outer?: EntityManager,
+  ) {
+    const { id } = await this.findByUid(tenantId, uid, outer);
+
+    return this.withLockedCard(id, async (card, manager) => {
+      const reserve = await manager.findOne(SaldoReserve, {
+        where: { id: dto.reserva_id, cardId: card.id },
       });
-      const savedTx = await queryRunner.manager.save(transaction);
+      if (!reserve || reserve.status !== ReserveStatus.ACTIVE) {
+        throw new BadRequestException('Reserva inválida ou expirada');
+      }
+      // A reserva vencida é marcada como EXPIRED na próxima leitura do saldo
+      if (reserve.expiraEm < new Date()) {
+        throw new BadRequestException('Reserva expirada');
+      }
 
-      await queryRunner.commitTransaction();
+      const novoSaldo = centavos(Number(card.saldo) - Number(reserve.valor));
+      if (novoSaldo < 0) {
+        throw new BadRequestException('Saldo insuficiente');
+      }
+      await manager.update(Card, card.id, { saldo: novoSaldo });
+      await manager.update(SaldoReserve, reserve.id, {
+        status: ReserveStatus.CONFIRMED,
+      });
+
+      const savedTx = await manager.save(
+        this.transactionsRepo.create({
+          cardId: card.id,
+          valor: reserve.valor,
+          tipo: TransactionType.DEBIT,
+          gateway: 'nfc_pulseira',
+          status: TransactionStatus.COMPLETED,
+        }),
+      );
+
       return {
         transacao_id: savedTx.id,
         status: 'completed',
@@ -461,25 +519,27 @@ export class CardsService {
         itens: dto.itens,
         pdv_id: dto.pdv_id,
       };
-    } catch (e) {
-      await queryRunner.rollbackTransaction();
-      throw e;
-    } finally {
-      await queryRunner.release();
-    }
+    }, outer);
   }
 
   async rollback(reservaId: string) {
-    const reserve = await this.reservesRepo.findOne({ where: { id: reservaId } });
-    if (!reserve) {
+    const found = await this.reservesRepo.findOne({ where: { id: reservaId } });
+    if (!found) {
       throw new NotFoundException('Reserva não encontrada');
     }
-    if (reserve.status === ReserveStatus.CONFIRMED) {
-      throw new BadRequestException('Reserva já confirmada');
-    }
-    reserve.status = ReserveStatus.ROLLED_BACK;
-    await this.reservesRepo.save(reserve);
-    return { reserva_id: reservaId, status: 'rolled_back' };
+
+    return this.withLockedCard(found.cardId, async (_card, manager) => {
+      const reserve = await manager.findOneByOrFail(SaldoReserve, {
+        id: reservaId,
+      });
+      if (reserve.status === ReserveStatus.CONFIRMED) {
+        throw new BadRequestException('Reserva já confirmada');
+      }
+      await manager.update(SaldoReserve, reserve.id, {
+        status: ReserveStatus.ROLLED_BACK,
+      });
+      return { reserva_id: reservaId, status: 'rolled_back' };
+    });
   }
 
   async refund(
@@ -489,64 +549,64 @@ export class CardsService {
     operadorId?: string,
     supervisorPinUserId?: string,
   ) {
-    const card = await this.findByUid(tenantId, uid);
-    const valor = dto.valor ?? (await this.getAvailableBalance(card));
-    if (valor <= 0) {
-      throw new BadRequestException('Nada a devolver');
-    }
+    const { id, uidNfc } = await this.findByUid(tenantId, uid);
 
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-    try {
-      const before = Number(card.saldo);
-      card.saldo = before - valor;
-      await queryRunner.manager.save(card);
+    const { valor, before, after } = await this.withLockedCard(
+      id,
+      async (card, manager) => {
+        const disponivel = await this.getAvailableBalance(card, manager);
+        const valor = dto.valor ?? disponivel;
+        if (valor <= 0) {
+          throw new BadRequestException('Nada a devolver');
+        }
+        if (valor > disponivel) {
+          throw new BadRequestException('Devolução maior que o saldo disponível');
+        }
 
-      const transaction = this.transactionsRepo.create({
-        cardId: card.id,
-        valor,
-        tipo: TransactionType.REFUND,
-        gateway: dto.forma_devolucao ?? 'pix',
-        status: TransactionStatus.COMPLETED,
-      });
-      await queryRunner.manager.save(transaction);
+        const before = Number(card.saldo);
+        const after = centavos(before - valor);
+        await manager.update(Card, card.id, { saldo: after });
+        await manager.save(
+          this.transactionsRepo.create({
+            cardId: card.id,
+            valor,
+            tipo: TransactionType.REFUND,
+            gateway: dto.forma_devolucao ?? 'pix',
+            status: TransactionStatus.COMPLETED,
+          }),
+        );
+        return { valor, before, after };
+      },
+    );
 
-      await queryRunner.commitTransaction();
-
-      await this.audit.log({
-        tenantId,
-        actorUserId: operadorId,
-        acao: 'card.refund',
-        entidadeTipo: 'card',
-        entidadeId: card.id,
-        antes: { saldo: before },
-        depois: {
-          valor_devolvido: valor,
-          saldo: Number(card.saldo),
-          supervisor: supervisorPinUserId,
-        },
-      });
-
-      return {
-        uid: card.uidNfc,
+    await this.audit.log({
+      tenantId,
+      actorUserId: operadorId,
+      acao: 'card.refund',
+      entidadeTipo: 'card',
+      entidadeId: id,
+      antes: { saldo: before },
+      depois: {
         valor_devolvido: valor,
-        saldo_restante: Number(card.saldo),
-        operador_id: operadorId,
-      };
-    } catch (e) {
-      await queryRunner.rollbackTransaction();
-      throw e;
-    } finally {
-      await queryRunner.release();
-    }
+        saldo: after,
+        supervisor: supervisorPinUserId,
+      },
+    });
+
+    return {
+      uid: uidNfc,
+      valor_devolvido: valor,
+      saldo_restante: after,
+      operador_id: operadorId,
+    };
   }
 
   async block(tenantId: string, uid: string, operadorId?: string) {
     const card = await this.findByUid(tenantId, uid);
     const before = card.status;
     card.status = CardStatus.BLOCKED;
-    await this.cardsRepo.save(card);
+    // Só o status: salvar o cartão inteiro regravaria um saldo antigo
+    await this.cardsRepo.update(card.id, { status: card.status });
     await this.audit.log({
       tenantId,
       actorUserId: operadorId,
@@ -563,7 +623,8 @@ export class CardsService {
     const card = await this.findByUid(tenantId, uid);
     const before = card.status;
     card.status = CardStatus.ACTIVE;
-    await this.cardsRepo.save(card);
+    // Só o status: salvar o cartão inteiro regravaria um saldo antigo
+    await this.cardsRepo.update(card.id, { status: card.status });
     await this.audit.log({
       tenantId,
       actorUserId: operadorId,
@@ -603,56 +664,63 @@ export class CardsService {
         }),
       );
     }
-    const amount = await this.getAvailableBalance(from);
-    if (amount <= 0) throw new BadRequestException('Sem saldo para transferir');
+    if (to.id === from.id) {
+      throw new BadRequestException('Informe um cartão de destino diferente');
+    }
+    const fromId = from.id;
+    const toId = to.id;
 
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-    try {
-      from.saldo = Number(from.saldo) - amount;
-      from.status = CardStatus.BLOCKED;
-      to.saldo = Number(to.saldo) + amount;
-      await queryRunner.manager.save(from);
-      await queryRunner.manager.save(to);
-      await queryRunner.manager.save(
+    const amount = await this.dataSource.transaction(async (manager) => {
+      // Trava sempre na mesma ordem para transferências cruzadas não se bloquearem
+      const locked = new Map<string, Card>();
+      for (const id of [fromId, toId].sort()) {
+        locked.set(id, await this.lockCard(manager, id));
+      }
+      const origem = locked.get(fromId)!;
+      const destino = locked.get(toId)!;
+
+      const valor = await this.getAvailableBalance(origem, manager);
+      if (valor <= 0) throw new BadRequestException('Sem saldo para transferir');
+
+      await manager.update(Card, fromId, {
+        saldo: centavos(Number(origem.saldo) - valor),
+        status: CardStatus.BLOCKED,
+      });
+      await manager.update(Card, toId, {
+        saldo: centavos(Number(destino.saldo) + valor),
+      });
+      await manager.save([
         this.transactionsRepo.create({
-          cardId: from.id,
-          valor: amount,
+          cardId: fromId,
+          valor,
           tipo: TransactionType.DEBIT,
           gateway: 'transfer_out',
           status: TransactionStatus.COMPLETED,
         }),
-      );
-      await queryRunner.manager.save(
         this.transactionsRepo.create({
-          cardId: to.id,
-          valor: amount,
+          cardId: toId,
+          valor,
           tipo: TransactionType.CREDIT,
           gateway: 'transfer_in',
           status: TransactionStatus.COMPLETED,
         }),
-      );
-      await queryRunner.commitTransaction();
-      await this.audit.log({
-        tenantId,
-        actorUserId: operadorId,
-        acao: 'card.transfer',
-        entidadeTipo: 'card',
-        entidadeId: from.id,
-        depois: { to: to.uidNfc, valor: amount },
-      });
-      return {
-        from_uid: from.uidNfc,
-        to_uid: to.uidNfc,
-        valor: amount,
-      };
-    } catch (e) {
-      await queryRunner.rollbackTransaction();
-      throw e;
-    } finally {
-      await queryRunner.release();
-    }
+      ]);
+      return valor;
+    });
+
+    await this.audit.log({
+      tenantId,
+      actorUserId: operadorId,
+      acao: 'card.transfer',
+      entidadeTipo: 'card',
+      entidadeId: fromId,
+      depois: { to: to.uidNfc, valor: amount },
+    });
+    return {
+      from_uid: from.uidNfc,
+      to_uid: to.uidNfc,
+      valor: amount,
+    };
   }
 
   async getHistory(tenantId: string, uid: string) {

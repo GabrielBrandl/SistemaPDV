@@ -178,7 +178,8 @@ export class ExitService {
     const saved = await this.exitsRepo.save(release);
 
     card.status = CardStatus.EXITED;
-    await this.cardsRepo.save(card);
+    // Só o status: salvar o cartão inteiro regravaria um saldo antigo
+    await this.cardsRepo.update(card.id, { status: card.status });
 
     return {
       liberado: true,
@@ -265,7 +266,8 @@ export class ExitService {
       throw new BadRequestException('Cartão ainda possui comanda em aberto');
     }
     card.status = CardStatus.ACTIVE;
-    await this.cardsRepo.save(card);
+    // Só o status: salvar o cartão inteiro regravaria um saldo antigo
+    await this.cardsRepo.update(card.id, { status: card.status });
     return { uid: card.uidNfc, status: card.status, mensagem: 'Cartão reativado' };
   }
 }
