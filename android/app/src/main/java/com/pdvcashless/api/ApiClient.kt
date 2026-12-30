@@ -21,6 +21,9 @@ interface PdvApi {
     @POST("comandas/nfc/tap")
     suspend fun nfcTap(@Body body: NfcTapRequest): NfcTapResponse
 
+    @POST("comandas/avulsa")
+    suspend fun openWalkIn(@Body body: OpenWalkInRequest = OpenWalkInRequest()): NfcTapResponse
+
     @POST("comandas/{id}/items")
     suspend fun addItems(@Path("id") id: String, @Body body: AddItemsRequest): ComandaDto
 

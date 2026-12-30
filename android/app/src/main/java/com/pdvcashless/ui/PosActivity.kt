@@ -17,6 +17,7 @@ import com.pdvcashless.api.AddItemsRequest
 import com.pdvcashless.api.ApiClient
 import com.pdvcashless.api.ComandaDto
 import com.pdvcashless.api.NfcTapRequest
+import com.pdvcashless.api.OpenWalkInRequest
 import com.pdvcashless.api.ProductDto
 import com.pdvcashless.databinding.ActivityPosBinding
 import com.pdvcashless.nfc.NfcHelper
@@ -41,6 +42,7 @@ class PosActivity : AppCompatActivity() {
         }
 
         binding.btnTap.setOnClickListener { tap(binding.inputUid.text.toString()) }
+        binding.btnWalkIn.setOnClickListener { openWalkIn() }
         binding.btnPay.setOnClickListener {
             val c = comanda ?: return@setOnClickListener
             startActivity(
@@ -93,9 +95,31 @@ class PosActivity : AppCompatActivity() {
         }
     }
 
+    private fun openWalkIn() {
+        val current = comanda
+        if (
+            current != null &&
+            current.card_uid.isNullOrBlank() &&
+            (current.status == "open" || current.status == "pending_payment")
+        ) {
+            toast("Venda avulsa #${current.numero} em andamento")
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                val res = ApiClient.get().openWalkIn(OpenWalkInRequest())
+                comanda = res.comanda
+                bindComanda()
+                toast("Venda avulsa #${res.comanda.numero}")
+            } catch (e: Exception) {
+                toast(e.message ?: "Falha ao abrir venda avulsa")
+            }
+        }
+    }
+
     private fun addProduct(p: ProductDto) {
         val c = comanda ?: run {
-            toast("Aproxime a pulseira primeiro")
+            toast("Aproxime a pulseira ou abra uma venda avulsa")
             return
         }
         lifecycleScope.launch {
@@ -129,8 +153,8 @@ class PosActivity : AppCompatActivity() {
             binding.btnPay.isEnabled = false
             return
         }
-        binding.txtComanda.text =
-            "Comanda #${c.numero} · ${c.cliente_nome ?: c.card_uid} · ${c.status}"
+        val who = c.cliente_nome ?: c.card_uid ?: "Venda avulsa"
+        binding.txtComanda.text = "Comanda #${c.numero} · $who · ${c.status}"
         binding.txtTotal.text = "Restante: R$ %.2f".format(c.restante)
         binding.btnPay.isEnabled = c.restante > 0.009 && c.status != "paid"
     }

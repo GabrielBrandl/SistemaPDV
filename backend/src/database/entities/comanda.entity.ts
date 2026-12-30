@@ -35,12 +35,12 @@ export class Comanda {
   @JoinColumn({ name: 'tenant_id' })
   tenant: Tenant;
 
-  @Column({ name: 'card_id' })
-  cardId: string;
+  @Column({ name: 'card_id', type: 'uuid', nullable: true })
+  cardId: string | null;
 
-  @ManyToOne(() => Card)
+  @ManyToOne(() => Card, { nullable: true })
   @JoinColumn({ name: 'card_id' })
-  card: Card;
+  card: Card | null;
 
   @Column({ name: 'customer_id', type: 'varchar', nullable: true })
   customerId: string | null;

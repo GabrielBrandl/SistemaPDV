@@ -10,7 +10,7 @@
         android:id="@+id/txtHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Aproxime a pulseira"
+        android:text="Pulseira ou venda avulsa"
         android:textColor="@color/amber"
         android:textSize="22sp"
         android:textStyle="bold" />
@@ -19,7 +19,7 @@
         android:id="@+id/txtComanda"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Aguardando NFC"
+        android:text="Aguardando pulseira ou venda avulsa"
         android:textColor="@color/muted"
         android:textSize="16sp"
         android:layout_marginBottom="8dp" />
@@ -35,15 +35,33 @@
         android:padding="12dp"
         android:textSize="16sp" />
 
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/btnTap"
-        style="@style/PosButton"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="64dp"
-        android:text="Ler pulseira"
+        android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:backgroundTint="@color/amber"
-        android:textColor="@color/bg" />
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnTap"
+            style="@style/PosButton"
+            android:layout_width="0dp"
+            android:layout_height="64dp"
+            android:layout_weight="1"
+            android:text="Ler pulseira"
+            android:backgroundTint="@color/amber"
+            android:textColor="@color/bg" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnWalkIn"
+            style="@style/PosButton"
+            android:layout_width="0dp"
+            android:layout_height="64dp"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:text="Venda avulsa"
+            android:backgroundTint="@color/teal"
+            android:textColor="@android:color/white" />
+    </LinearLayout>
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/listProducts"

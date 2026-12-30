@@ -30,7 +30,8 @@ type Comanda = {
   id: string;
   numero: number;
   status: string;
-  card_uid?: string;
+  card_uid?: string | null;
+  modalidade?: 'pulseira' | 'avulsa';
   cliente_nome?: string | null;
   subtotal: number;
   desconto: number;
@@ -170,6 +171,24 @@ export function PosPage() {
     },
   });
 
+  const walkInMutation = useMutation({
+    mutationFn: async () =>
+      (
+        await api.post('/comandas/avulsa', {
+          event_id: eventId || undefined,
+        })
+      ).data,
+    onSuccess: (data) => {
+      setCartao(null);
+      setComanda(data.comanda);
+      setMessage(`Venda avulsa #${data.comanda.numero} aberta`);
+      setError('');
+    },
+    onError: (err: { response?: { data?: { message?: string } } }) => {
+      setError(err.response?.data?.message || 'Não foi possível abrir a venda avulsa');
+    },
+  });
+
   const addItemMutation = useMutation({
     mutationFn: async (produtoId: string) =>
       (
@@ -286,7 +305,7 @@ export function PosPage() {
     setCartao(null);
     setPayOpen(false);
     setIntent(null);
-    setMessage('Aproxime o próximo cartão');
+    setMessage('Aproxime a pulseira ou abra uma venda avulsa');
     setError('');
   }
 
@@ -327,7 +346,7 @@ export function PosPage() {
         <div className="min-w-0 flex-1">
           <p className="truncate text-base font-bold text-amber-400">PDV Cashless</p>
           <p className="truncate text-[11px] uppercase tracking-wide text-slate-500">
-            Terminal {terminalLabel} · pulseira NFC
+            Terminal {terminalLabel} · pulseira ou venda avulsa
           </p>
         </div>
         <button
@@ -370,14 +389,35 @@ export function PosPage() {
             >
               {tapMutation.isPending ? '...' : 'Ler'}
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                const walkInOpen =
+                  comanda &&
+                  (comanda.modalidade === 'avulsa' || !comanda.card_uid) &&
+                  (comanda.status === 'open' || comanda.status === 'pending_payment');
+                if (walkInOpen) {
+                  setMessage(`Venda avulsa #${comanda.numero} em andamento`);
+                  setError('');
+                  return;
+                }
+                walkInMutation.mutate();
+              }}
+              disabled={walkInMutation.isPending}
+              className="min-h-14 rounded-2xl bg-teal-600 px-4 text-sm font-bold text-white disabled:opacity-50"
+            >
+              {walkInMutation.isPending ? '...' : 'Avulsa'}
+            </button>
           </div>
 
-          {cartao && (
+          {cartao ? (
             <p className="mb-2 truncate text-sm text-slate-400">
               {cartao.nome || 'Cliente'} · {cartao.uid} · saldo R${' '}
               {Number(cartao.saldo_disponivel).toFixed(2)}
             </p>
-          )}
+          ) : comanda?.modalidade === 'avulsa' ? (
+            <p className="mb-2 truncate text-sm text-slate-400">Venda avulsa · sem pulseira</p>
+          ) : null}
 
           <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
             {categories.map((cat) => (
@@ -424,7 +464,7 @@ export function PosPage() {
           </div>
           {!comanda && (
             <p className="mt-2 text-center text-sm text-slate-500">
-              Aproxime a pulseira para liberar o cardápio
+              Aproxime a pulseira ou toque em Avulsa para liberar o cardápio
             </p>
           )}
         </section>

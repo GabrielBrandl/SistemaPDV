@@ -33,9 +33,13 @@ data class NfcTapRequest(
     val event_id: String? = null,
 )
 
+data class OpenWalkInRequest(
+    val event_id: String? = null,
+)
+
 data class NfcTapResponse(
     val acao: String,
-    val cartao: CartaoDto,
+    val cartao: CartaoDto?,
     val comanda: ComandaDto,
 )
 
