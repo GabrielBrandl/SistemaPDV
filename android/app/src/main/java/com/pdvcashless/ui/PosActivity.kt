@@ -34,9 +34,10 @@ class PosActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         binding.listProducts.layoutManager = GridLayoutManager(this, 2)
-        // UID de demo só no flavor demo — evita reprova na loja Cielo/Point/PagBank.
-        if (BuildConfig.DEMO_PAYMENT) {
-            binding.inputUid.setText("04A3B2112233")
+        // Prefill UID de homologação (NFC físico não é obrigatório: digitar + "Ler pulseira").
+        if (BuildConfig.DEMO_PAYMENT || BuildConfig.HAS_CIELO) {
+            binding.inputUid.setText(HOMOLOG_UID)
+            binding.txtHeader.text = "Pulseira de teste: $HOMOLOG_UID"
         }
 
         binding.btnTap.setOnClickListener { tap(binding.inputUid.text.toString()) }
@@ -137,6 +138,11 @@ class PosActivity : AppCompatActivity() {
     private fun toast(msg: String) =
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
+    companion object {
+        /** UID cadastrado no ambiente de certificação (tenant Bar Demo). */
+        private const val HOMOLOG_UID = "HOMOLOG01"
+    }
+
     private class ProductAdapter(
         private val items: List<ProductDto>,
         private val onClick: (ProductDto) -> Unit,
@@ -154,8 +160,10 @@ class PosActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val p = items[position]
             holder.root.findViewById<TextView>(R.id.txtName).text = p.nome
+            val promo = p.promocao?.descricao?.takeIf { it.isNotBlank() }
             holder.root.findViewById<TextView>(R.id.txtPrice).text =
-                "R$ %.2f".format(p.preco)
+                if (promo != null) "R$ %.2f · %s".format(p.preco, promo)
+                else "R$ %.2f".format(p.preco)
             holder.root.setOnClickListener { onClick(p) }
         }
     }

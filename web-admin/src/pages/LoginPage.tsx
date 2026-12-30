@@ -25,8 +25,11 @@ export function LoginPage() {
       if (normalizeRole(roleKey) !== 'platform_admin') {
         try {
           const events = await api.get('/events');
-          if (events.data.length > 0) {
-            setEventId(events.data[0].id);
+          const active =
+            events.data.find((e: { status?: string }) => e.status === 'active') ??
+            events.data[0];
+          if (active?.id) {
+            setEventId(active.id);
           }
         } catch {
           /* perfis sem acesso a eventos seguem sem evento selecionado */

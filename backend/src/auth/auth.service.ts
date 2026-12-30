@@ -33,10 +33,13 @@ export class AuthService {
   }
 
   async validateUser(email: string, password: string): Promise<User | null> {
-    const user = await this.usersRepo.findOne({
-      where: { email },
-      relations: { tenant: true },
-    });
+    const user = await this.usersRepo
+      .createQueryBuilder('user')
+      .leftJoinAndSelect('user.tenant', 'tenant')
+      .where('LOWER(user.email) = :email', {
+        email: email.trim().toLowerCase(),
+      })
+      .getOne();
     if (!user) return null;
     const valid = await bcrypt.compare(password, user.password);
     return valid ? user : null;

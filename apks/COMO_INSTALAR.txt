@@ -7,10 +7,13 @@ URL do sistema (EasyPanel):
 APKs:
 
   PDV-Cielo.apk        → maquininha Cielo Smart (LIO / DX)
-                         package: br.com.pyrou.pdvcashless.cielo
-                         ← ESTE arquivo sobe na Cielo Store
+                         package: br.com.pyrou.sistemapdv.cielo
+                         ← sobe na Cielo Store (apks/CIELO_UPLOAD.md)
 
-  PDV-MercadoPago.apk  → maquininha Mercado Pago Point Smart
+  apks/mercadopago/PDV-MercadoPago.apk
+                       → maquininha Mercado Pago Point Smart (Mercado Livre)
+                         package: com.pdvcashless.mp
+                         ← envia ao representante MP (apks/mercadopago/MERCADOPAGO_UPLOAD.md)
 
 Não instale os dois no mesmo terminal.
 
@@ -23,6 +26,15 @@ Não instale os dois no mesmo terminal.
   ./scripts/build-cielo-release.sh
 
   Saída: apks/PDV-Cielo.apk
+
+
+1b. Gerar APK Mercado Pago Point
+--------------------------------
+  cd android
+  ./scripts/build-mercadopago-release.sh
+
+  Saída: apks/mercadopago/PDV-MercadoPago.apk
+  Guia de envio: apks/mercadopago/MERCADOPAGO_UPLOAD.md
 
 
 2. Instalar no terminal
@@ -48,3 +60,4 @@ Mercado Pago: Access Token + terminal_id no EasyPanel
 Guias:
   docs/INSTALACAO_MAQUININHA_CIELO.md
   docs/INSTALACAO_MAQUININHA_MERCADOPAGO.md
+  apks/mercadopago/MERCADOPAGO_UPLOAD.md

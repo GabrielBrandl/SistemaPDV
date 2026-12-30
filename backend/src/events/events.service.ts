@@ -27,11 +27,39 @@ export class EventsService {
     private readonly audit: AuditService,
   ) {}
 
-  findAll(tenantId: string) {
+  async findAll(tenantId: string) {
+    await this.ensureDefaultEvent(tenantId);
     return this.eventsRepo.find({
       where: { tenantId },
       order: { dataInicio: 'DESC' },
     });
+  }
+
+  /** Empresa nova nasce sem evento; o cardápio depende disso. */
+  async ensureDefaultEvent(tenantId: string) {
+    const existing = await this.eventsRepo.find({
+      where: { tenantId },
+      order: { dataInicio: 'DESC' },
+    });
+    const current =
+      existing.find((event) => event.status === EventStatus.ACTIVE) ??
+      existing[0];
+    if (current) return current;
+
+    const now = new Date();
+    const end = new Date(now);
+    end.setFullYear(end.getFullYear() + 1);
+    return this.eventsRepo.save(
+      this.eventsRepo.create({
+        tenantId,
+        nome: 'Operação da casa',
+        dataInicio: now,
+        dataFim: end,
+        status: EventStatus.ACTIVE,
+        modo: EventMode.PREPAID,
+        exigeCaixaAberto: false,
+      }),
+    );
   }
 
   async findOne(tenantId: string, id: string) {

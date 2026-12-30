@@ -20,6 +20,12 @@ data class ProductDto(
     val preco: Double,
     val categoria: String?,
     val ativo: Boolean,
+    val promocao: ProductPromoDto? = null,
+)
+
+data class ProductPromoDto(
+    val nome: String? = null,
+    val descricao: String? = null,
 )
 
 data class NfcTapRequest(

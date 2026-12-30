@@ -15,8 +15,8 @@ android {
         applicationId = "com.pdvcashless"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 6
+        versionName = "1.0.5"
         // Produção EasyPanel (maquininha). Emulador local: http://10.0.2.2:3001/api/v1
         buildConfigField("String", "API_BASE_URL", "\"https://sistema-pdv.129-121-39-17.sslip.io/api/v1\"")
         buildConfigField("String", "PAGBANK_ACTIVATION_CODE", "\"\"")

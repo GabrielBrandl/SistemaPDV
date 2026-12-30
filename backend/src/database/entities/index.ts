@@ -6,6 +6,8 @@ export * from './recharge.entity';
 export * from './pdv-terminal.entity';
 export * from './session.entity';
 export * from './product.entity';
+export * from './product-category.entity';
+export * from './promotion.entity';
 export * from './order.entity';
 export * from './order-item.entity';
 export * from './transaction.entity';

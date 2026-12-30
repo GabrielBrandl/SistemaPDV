@@ -20,8 +20,10 @@ type Product = {
   id: string;
   nome: string;
   preco: number;
+  preco_original?: number;
   categoria: string | null;
   ativo: boolean;
+  promocao?: { nome: string; descricao: string } | null;
 };
 
 type Comanda = {
@@ -411,6 +413,11 @@ export function PosPage() {
                 </span>
                 <span className="mt-2 text-lg font-bold text-amber-400">
                   R$ {Number(product.preco).toFixed(2)}
+                  {product.promocao && (
+                    <span className="mt-1 block text-xs font-semibold text-amber-200">
+                      {product.promocao.descricao}
+                    </span>
+                  )}
                 </span>
               </button>
             ))}

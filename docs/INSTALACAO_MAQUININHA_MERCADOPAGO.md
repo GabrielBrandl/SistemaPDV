@@ -62,18 +62,19 @@ Sem `MERCADOPAGO_TERMINAL_ID` a order não vai ao Point — o app Android ainda 
 
 ## 4. App no Point Smart
 
-```bat
+```bash
 cd android
-gradlew.bat :app:assembleMercadopagoRelease
+./scripts/build-mercadopago-release.sh
 ```
 
-APK: `android/app/build/outputs/apk/mercadopago/release/`
+APK para envio / instalação: `apks/mercadopago/PDV-MercadoPago.apk`  
+Guia de homologação / loja: `apks/mercadopago/MERCADOPAGO_UPLOAD.md`
 
 1. Instale no Point Smart (homologação / loja de apps MP)  
 2. Login operador + URL da API  
 3. Pulseira NFC → produtos → PAGAR  
 
-Homologação de **SmartApp** no Point exige cadastro no programa de terceiros do Mercado Pago. Enquanto isso, use a **API Point** (passo 3) com o terminal em modo PDV.
+Homologação de **SmartApp** no Point exige cadastro no programa de terceiros do Mercado Pago (envie o APK ao representante — não há upload self-serve). Enquanto isso, use a **API Point** (passo 3) com o terminal em modo PDV.
 
 ---
 

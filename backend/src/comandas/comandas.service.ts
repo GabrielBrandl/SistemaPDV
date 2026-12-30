@@ -18,6 +18,7 @@ import {
 } from '../database/entities';
 import { CardsService } from '../cards/cards.service';
 import { IntegrationsService } from '../integrations/integrations.service';
+import { PromotionsService } from '../promotions/promotions.service';
 import {
   AddComandaItemsDto,
   CloseComandaDto,
@@ -35,6 +36,7 @@ export class ComandasService {
     @InjectRepository(Product) private readonly productsRepo: Repository<Product>,
     private readonly cardsService: CardsService,
     private readonly integrations: IntegrationsService,
+    private readonly promotions: PromotionsService,
   ) {}
 
   private async nextNumero(tenantId: string): Promise<number> {
@@ -234,16 +236,27 @@ export class ComandasService {
 
       if (existing) {
         existing.qtd += input.qtd;
-        existing.total = Number(existing.precoUnit) * existing.qtd;
+        const quote = await this.promotions.quoteLine(
+          tenantId,
+          product,
+          existing.qtd,
+        );
+        existing.precoUnit = quote.precoUnit;
+        existing.total = quote.total;
         await this.itemsRepo.save(existing);
       } else {
+        const quote = await this.promotions.quoteLine(
+          tenantId,
+          product,
+          input.qtd,
+        );
         const item = this.itemsRepo.create({
           comandaId: comanda.id,
           produtoId: product.id,
           nome: product.nome,
           qtd: input.qtd,
-          precoUnit: product.preco,
-          total: Number(product.preco) * input.qtd,
+          precoUnit: quote.precoUnit,
+          total: quote.total,
           observacao: input.observacao ?? null,
         });
         await this.itemsRepo.save(item);

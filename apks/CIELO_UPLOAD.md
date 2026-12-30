@@ -1,56 +1,39 @@
-# Upload Cielo Store — PDV Cashless (sem marca Cielo)
+# Upload Cielo Store — PDV Cashless
 
-## Credenciais de teste (obrigatório no formulário)
-
-Use **exatamente** estes dados na certificação. Já validados na API de produção (HTTP 201):
+## Credenciais de teste (colar exatamente no formulário)
 
 | Campo | Valor |
 |-------|--------|
 | URL da API | `https://sistema-pdv.129-121-39-17.sslip.io/api/v1` |
-| E-mail (admin) | `admin@pyrou.com.br` |
-| Senha | `pdv525356@#` |
-| E-mail (operador / PDV) | `operador@pyrou.com.br` |
-| Senha | `pdv525356@#` |
+| E-mail | `cert@pyrou.com.br` |
+| Senha | `Homolog2026` |
+| **Código da pulseira (UID NFC)** | `HOMOLOG01` |
+| Alternativa UID | `04A3B2112233` |
 
-Alternativas seed (também funcionam): `admin@pdv.local` / `admin123` e `operador@pdv.local` / `operador123`.
+Senha sem caracteres especiais. A pulseira **não precisa ser física**: no PDV o campo UID já vem preenchido com `HOMOLOG01` — basta tocar em **Ler pulseira**.
 
-**Não** informe usuário sem `@` (ex.: `pdvcash`) — a API exige e-mail válido.
+Endpoint validado: `POST /api/v1/comandas/nfc/tap` com `{"uid_nfc":"HOMOLOG01"}` → HTTP 201.
 
-## Reprovações anteriores
-
-1. Marca “Cielo” no nome do app → corrigido (`PDV Cashless`).
-2. Login HTTP 401 → usuário `admin@pyrou.com.br` não existia; **criado em produção** com a senha acima.
-
-## Arquivo a enviar
+## APK atual
 
 | Campo | Valor |
 |-------|--------|
 | Arquivo | `apks/PDV-Cielo.apk` |
 | Package | `br.com.pyrou.sistemapdv.cielo` |
-| versionName | `1.0.2` |
-| versionCode | `3` |
+| versionName | `1.0.5` |
+| versionCode | `6` |
 | Assinatura | v1 + v2 |
-| targetSdk | 29 |
-| minSdk | 24 |
-| Nome do app | **PDV Cashless** |
+| Nome | **PDV Cashless** |
 
-## SoftPOS (pagamento no terminal)
+## Fluxo esperado na certificação
 
-No `android/keystore.properties` (não versionar):
+1. Login com `cert@pyrou.com.br` / `Homolog2026`
+2. Tela PDV: UID `HOMOLOG01` já preenchido → **Ler pulseira**
+3. Adicionar item do cardápio → **PAGAR** → Débito/Crédito (Deep Link SoftPOS)
 
-```properties
-CIELO_CLIENT_ID=...credencial real do portal...
-CIELO_ACCESS_TOKEN=...credencial real do portal...
-```
+## Checklist antes de reenviar
 
-**Não** use `HOMOLOG_REPLACE_ME`. Depois:
-
-```bash
-cd android && ./scripts/build-cielo-release.sh
-```
-
-## Fluxo no Dev Console
-
-1. Confirmar nome do app: **PDV Cashless**
-2. Preencher login de teste com `admin@pyrou.com.br` / `pdv525356@#` (ou operador)
-3. Reenviar para certificação (APK atual `1.0.1` serve se só o login estava errado)
+1. Credenciais + **código pulseira `HOMOLOG01`** no formulário / anexo
+2. URL da API com `/api/v1`
+3. Upload do APK `1.0.5`
+4. Nome do app: PDV Cashless
