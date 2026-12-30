@@ -9,6 +9,7 @@ import {
   EventStatus,
   PdvTerminal,
   Product,
+  ProductCategory,
   Tenant,
   TenantPlan,
   TenantStatus,
@@ -25,6 +26,8 @@ export class SeedService implements OnModuleInit {
     @InjectRepository(User) private readonly usersRepo: Repository<User>,
     @InjectRepository(Event) private readonly eventsRepo: Repository<Event>,
     @InjectRepository(Product) private readonly productsRepo: Repository<Product>,
+    @InjectRepository(ProductCategory)
+    private readonly categoriesRepo: Repository<ProductCategory>,
     @InjectRepository(Card) private readonly cardsRepo: Repository<Card>,
     @InjectRepository(PdvTerminal)
     private readonly terminalsRepo: Repository<PdvTerminal>,
@@ -37,6 +40,83 @@ export class SeedService implements OnModuleInit {
     }
     await this.ensureExitUser();
     await this.ensureSuperAdmin();
+    await this.ensureHomologCard();
+    await this.ensureCatalogForTenants();
+  }
+
+  /** Empresas antigas sem evento/categoria passam a conseguir cadastrar o cardápio. */
+  private async ensureCatalogForTenants() {
+    const tenants = await this.tenantsRepo.find();
+    const defaults = ['Bebidas', 'Cervejas', 'Doses', 'Comidas', 'Combos'];
+    for (const tenant of tenants) {
+      const events = await this.eventsRepo.count({ where: { tenantId: tenant.id } });
+      if (events === 0) {
+        const now = new Date();
+        const end = new Date(now);
+        end.setFullYear(end.getFullYear() + 1);
+        await this.eventsRepo.save(
+          this.eventsRepo.create({
+            tenantId: tenant.id,
+            nome: 'Operação da casa',
+            dataInicio: now,
+            dataFim: end,
+            status: EventStatus.ACTIVE,
+            exigeCaixaAberto: false,
+          }),
+        );
+        this.logger.log(`Evento padrão criado para ${tenant.slug}`);
+      }
+      const catCount = await this.categoriesRepo.count({
+        where: { tenantId: tenant.id },
+      });
+      if (catCount === 0) {
+        await this.categoriesRepo.save(
+          defaults.map((nome, ordem) =>
+            this.categoriesRepo.create({
+              tenantId: tenant.id,
+              nome,
+              ordem,
+              ativo: true,
+            }),
+          ),
+        );
+      }
+    }
+  }
+
+  /** Pulseira de certificação (Cielo/N950) — UID digitável sem NFC físico. */
+  private async ensureHomologCard() {
+    const tenant = await this.tenantsRepo.findOne({ where: { slug: 'bar-demo' } });
+    if (!tenant) return;
+    const event = await this.eventsRepo.findOne({
+      where: { tenantId: tenant.id, status: EventStatus.ACTIVE },
+      order: { dataInicio: 'DESC' },
+    });
+    if (!event) return;
+
+    for (const uid of ['HOMOLOG01', '04A3B2112233']) {
+      const exists = await this.cardsRepo.findOne({
+        where: { tenantId: tenant.id, uidNfc: uid },
+      });
+      if (exists) {
+        if (exists.status !== CardStatus.ACTIVE) {
+          exists.status = CardStatus.ACTIVE;
+          await this.cardsRepo.save(exists);
+        }
+        continue;
+      }
+      await this.cardsRepo.save(
+        this.cardsRepo.create({
+          tenantId: tenant.id,
+          uidNfc: uid,
+          eventId: event.id,
+          clienteNome: uid === 'HOMOLOG01' ? 'Pulseira Homologacao' : 'Cliente Demo',
+          saldo: 200,
+          status: CardStatus.ACTIVE,
+        }),
+      );
+      this.logger.log(`Pulseira homolog criada: ${uid}`);
+    }
   }
 
   private async ensureSuperAdmin() {

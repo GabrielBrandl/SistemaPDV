@@ -6,6 +6,8 @@ import { Recharge } from './recharge.entity';
 import { PdvTerminal } from './pdv-terminal.entity';
 import { Session } from './session.entity';
 import { Product } from './product.entity';
+import { ProductCategory } from './product-category.entity';
+import { Promotion } from './promotion.entity';
 import { Order } from './order.entity';
 import { OrderItem } from './order-item.entity';
 import { Transaction } from './transaction.entity';
@@ -37,6 +39,8 @@ export const entityList = [
   PdvTerminal,
   Session,
   Product,
+  ProductCategory,
+  Promotion,
   Order,
   OrderItem,
   Transaction,

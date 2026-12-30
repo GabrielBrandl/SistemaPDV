@@ -18,12 +18,16 @@ import { applyPlanLimits, getPlanDefinition } from '../plans/plans.config';
 import { CreateTenantDto } from './dto/create-tenant.dto';
 import { OnboardTenantDto } from './dto/onboard-tenant.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
+import { EventsService } from '../events/events.service';
+import { CategoriesService } from '../products/categories.service';
 
 @Injectable()
 export class TenantsService {
   constructor(
     @InjectRepository(Tenant) private readonly tenantsRepo: Repository<Tenant>,
     @InjectRepository(User) private readonly usersRepo: Repository<User>,
+    private readonly eventsService: EventsService,
+    private readonly categoriesService: CategoriesService,
   ) {}
 
   findAll() {
@@ -90,9 +94,11 @@ export class TenantsService {
   }
 
   async onboard(dto: OnboardTenantDto) {
-    const existingUser = await this.usersRepo.findOne({
-      where: { email: dto.admin_email },
-    });
+    const adminEmail = dto.admin_email.trim().toLowerCase();
+    const existingUser = await this.usersRepo
+      .createQueryBuilder('u')
+      .where('LOWER(u.email) = :email', { email: adminEmail })
+      .getOne();
     if (existingUser) {
       throw new ConflictException('E-mail do administrador já cadastrado');
     }
@@ -104,7 +110,7 @@ export class TenantsService {
       razao_social: dto.razao_social,
       cnpj: dto.cnpj,
       plano,
-      email_contato: dto.admin_email,
+      email_contato: adminEmail,
       telefone: dto.telefone,
       cidade: dto.cidade,
       uf: dto.uf,
@@ -113,7 +119,7 @@ export class TenantsService {
     const password = await bcrypt.hash(dto.admin_password, 10);
     const admin = await this.usersRepo.save(
       this.usersRepo.create({
-        email: dto.admin_email,
+        email: adminEmail,
         password,
         name: dto.admin_name,
         role: UserRole.ADMIN,
@@ -122,6 +128,9 @@ export class TenantsService {
         ativo: true,
       }),
     );
+
+    await this.eventsService.ensureDefaultEvent(tenant.id);
+    await this.categoriesService.ensureDefaults(tenant.id);
 
     return {
       tenant: {

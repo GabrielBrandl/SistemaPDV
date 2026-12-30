@@ -8,18 +8,23 @@ import { Repository } from 'typeorm';
 import { Product } from '../database/entities';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { CategoriesService } from './categories.service';
+import { PromotionsService } from '../promotions/promotions.service';
 
 @Injectable()
 export class ProductsService {
   constructor(
     @InjectRepository(Product) private readonly productsRepo: Repository<Product>,
+    private readonly categories: CategoriesService,
+    private readonly promotions: PromotionsService,
   ) {}
 
-  findByEvent(tenantId: string, eventId: string) {
-    return this.productsRepo.find({
-      where: { tenantId, eventId },
+  async findByEvent(tenantId: string, eventId?: string) {
+    const products = await this.productsRepo.find({
+      where: eventId ? { tenantId, eventId } : { tenantId },
       order: { categoria: 'ASC', nome: 'ASC' },
     });
+    return this.promotions.decorateProducts(tenantId, products);
   }
 
   async findOne(tenantId: string, id: string) {
@@ -28,7 +33,13 @@ export class ProductsService {
     return product;
   }
 
-  create(tenantId: string, dto: CreateProductDto) {
+  async create(tenantId: string, dto: CreateProductDto) {
+    if (!dto.event_id) {
+      throw new BadRequestException(
+        'Cadastre ou ative um evento antes de incluir produtos',
+      );
+    }
+    await this.categories.ensureNamed(tenantId, dto.categoria);
     const product = this.productsRepo.create({
       tenantId,
       eventId: dto.event_id,
@@ -47,6 +58,9 @@ export class ProductsService {
 
   async update(tenantId: string, id: string, dto: UpdateProductDto) {
     const product = await this.findOne(tenantId, id);
+    if (dto.categoria !== undefined) {
+      await this.categories.ensureNamed(tenantId, dto.categoria);
+    }
     Object.assign(product, {
       nome: dto.nome ?? product.nome,
       preco: dto.preco ?? product.preco,

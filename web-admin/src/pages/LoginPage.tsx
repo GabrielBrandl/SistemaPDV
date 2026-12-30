@@ -25,8 +25,11 @@ export function LoginPage() {
       if (normalizeRole(roleKey) !== 'platform_admin') {
         try {
           const events = await api.get('/events');
-          if (events.data.length > 0) {
-            setEventId(events.data[0].id);
+          const active =
+            events.data.find((e: { status?: string }) => e.status === 'active') ??
+            events.data[0];
+          if (active?.id) {
+            setEventId(active.id);
           }
         } catch {
           /* perfis sem acesso a eventos seguem sem evento selecionado */
@@ -67,10 +70,10 @@ export function LoginPage() {
           </div>
           <div className="relative mt-10 flex flex-wrap gap-3 lg:mt-0">
             <Link
-              to="/precos"
+              to="/"
               className="inline-flex items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm font-semibold text-amber-300 transition hover:bg-amber-500/20"
             >
-              Saiba mais
+              Ir para o site
             </Link>
             <a
               href="mailto:contato@pyrou.com.br?subject=PDV%20Cashless%20-%20Contato"
@@ -129,10 +132,10 @@ export function LoginPage() {
 
             <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
               <Link
-                to="/precos"
+                to="/"
                 className="inline-flex flex-1 items-center justify-center rounded-lg border border-slate-700 bg-slate-800/80 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:border-amber-500/40 hover:text-amber-300"
               >
-                Saiba mais
+                Ir para o site
               </Link>
               <a
                 href="mailto:contato@pyrou.com.br?subject=PDV%20Cashless%20-%20Contato"

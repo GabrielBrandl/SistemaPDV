@@ -43,15 +43,17 @@ export class UsersService {
       );
     }
 
-    const exists = await this.usersRepo.findOne({
-      where: { email: dto.email },
-    });
+    const email = dto.email.trim().toLowerCase();
+    const exists = await this.usersRepo
+      .createQueryBuilder('u')
+      .where('LOWER(u.email) = :email', { email })
+      .getOne();
     if (exists) throw new ConflictException('E-mail já cadastrado');
 
     const password = await bcrypt.hash(dto.password, 10);
     const user = await this.usersRepo.save(
       this.usersRepo.create({
-        email: dto.email,
+        email,
         password,
         name: dto.name,
         role: dto.role,

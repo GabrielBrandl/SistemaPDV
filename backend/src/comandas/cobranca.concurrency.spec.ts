@@ -24,6 +24,9 @@ import {
   PaymentIntentStatus,
   PaymentMethod,
   Product,
+  Promotion,
+  PromotionScope,
+  PromotionType,
   Recharge,
   SaldoReserve,
   Tenant,
@@ -32,6 +35,7 @@ import {
 import { entityList } from '../database/entities/entity-list';
 import { OrdersService } from '../orders/orders.service';
 import { PaymentsService } from '../payments/payments.service';
+import { PromotionsService } from '../promotions/promotions.service';
 import { ComandasService } from './comandas.service';
 
 // O pacote uuid é só ESM e o Jest daqui roda em CommonJS
@@ -90,6 +94,10 @@ descreve('Cobrança dupla', () => {
       ds.getRepository(Product),
       cards,
       stub,
+      new PromotionsService(
+        ds.getRepository(Promotion),
+        ds.getRepository(Product),
+      ),
     );
     orders = new OrdersService(
       ds.getRepository(Order),
@@ -287,6 +295,41 @@ descreve('Cobrança dupla', () => {
     );
     for (const { card } of cenarios.filter((_, i) => i % 2)) {
       expect(await saldoDe(card.id)).toBe(70);
+    }
+  }, 20_000);
+
+  it('aplica a promoção em lançamentos simultâneos sem esgotar conexões', async () => {
+    const promo = await ds.getRepository(Promotion).save({
+      tenantId,
+      nome: 'Leve 2 pague 1',
+      tipo: PromotionType.LEVE_PAGUE,
+      leveQtd: 2,
+      pagueQtd: 1,
+      escopo: PromotionScope.PRODUTOS,
+      produtoIds: [produtoId],
+      ativo: true,
+    });
+    try {
+      const cenarios: Awaited<ReturnType<typeof cenario>>[] = [];
+      for (let i = 0; i < 20; i++) cenarios.push(await cenario());
+      // Cada comanda já tem 1 unidade e recebe mais 3 ao mesmo tempo
+      await Promise.all(
+        cenarios.flatMap(({ comanda }) =>
+          Array.from({ length: 3 }, () =>
+            comandas.addItems(tenantId, comanda.id, {
+              itens: [{ produto_id: produtoId, qtd: 1 }],
+            }),
+          ),
+        ),
+      );
+      for (const { comanda } of cenarios) {
+        const c = await comandas.findOne(tenantId, comanda.id);
+        expect(c.itens).toHaveLength(1);
+        expect(c.itens[0].qtd).toBe(4);
+        expect(c.total).toBe(60);
+      }
+    } finally {
+      await ds.getRepository(Promotion).delete(promo.id);
     }
   }, 20_000);
 });

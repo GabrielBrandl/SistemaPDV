@@ -5,6 +5,7 @@ import {
   Event,
   PdvTerminal,
   Product,
+  ProductCategory,
   Tenant,
   User,
 } from './entities';
@@ -12,7 +13,15 @@ import { SeedService } from './seed.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Tenant, User, Event, Product, Card, PdvTerminal]),
+    TypeOrmModule.forFeature([
+      Tenant,
+      User,
+      Event,
+      Product,
+      ProductCategory,
+      Card,
+      PdvTerminal,
+    ]),
   ],
   providers: [SeedService],
 })

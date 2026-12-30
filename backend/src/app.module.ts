@@ -6,6 +6,7 @@ import { AuthModule } from './auth/auth.module';
 import { CardsModule } from './cards/cards.module';
 import { EventsModule } from './events/events.module';
 import { ProductsModule } from './products/products.module';
+import { PromotionsModule } from './promotions/promotions.module';
 import { OrdersModule } from './orders/orders.module';
 import { PdvModule } from './pdv/pdv.module';
 import { SyncModule } from './sync/sync.module';
@@ -95,6 +96,7 @@ import { HealthController } from './health.controller';
     PaymentsModule,
     EventsModule,
     ProductsModule,
+    PromotionsModule,
     OrdersModule,
     ComandasModule,
     IntegrationsModule,
