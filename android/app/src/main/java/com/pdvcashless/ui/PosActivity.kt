@@ -3,20 +3,26 @@ package com.pdvcashless.ui
 import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import com.pdvcashless.BuildConfig
 import com.pdvcashless.R
 import com.pdvcashless.api.AddItemDto
 import com.pdvcashless.api.AddItemsRequest
 import com.pdvcashless.api.ApiClient
 import com.pdvcashless.api.ComandaDto
+import com.pdvcashless.api.ExitReleaseRequest
 import com.pdvcashless.api.NfcTapRequest
+import com.pdvcashless.api.OpenQrRequest
 import com.pdvcashless.api.OpenWalkInRequest
 import com.pdvcashless.api.ProductDto
 import com.pdvcashless.databinding.ActivityPosBinding
@@ -29,13 +35,34 @@ class PosActivity : AppCompatActivity() {
     private var comanda: ComandaDto? = null
     private var products: List<ProductDto> = emptyList()
 
+    private val cadastroLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val uid = result.data?.getStringExtra(CadastroActivity.EXTRA_UID)
+            if (!uid.isNullOrBlank()) {
+                binding.inputUid.setText(uid)
+                tap(uid)
+            }
+        }
+
+    private val payLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            comanda?.id?.let { refreshComanda(it) }
+        }
+
+    private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
+        val code = result.contents?.trim().orEmpty()
+        if (code.isNotBlank()) {
+            binding.inputUid.setText(code)
+            openQr(code)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityPosBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
         binding.listProducts.layoutManager = GridLayoutManager(this, 2)
-        // Prefill UID de homologação (NFC físico não é obrigatório: digitar + "Ler pulseira").
         if (BuildConfig.DEMO_PAYMENT || BuildConfig.HAS_CIELO) {
             binding.inputUid.setText(HOMOLOG_UID)
             binding.txtHeader.text = "Pulseira de teste: $HOMOLOG_UID"
@@ -43,14 +70,12 @@ class PosActivity : AppCompatActivity() {
 
         binding.btnTap.setOnClickListener { tap(binding.inputUid.text.toString()) }
         binding.btnWalkIn.setOnClickListener { openWalkIn() }
-        binding.btnPay.setOnClickListener {
-            val c = comanda ?: return@setOnClickListener
-            startActivity(
-                Intent(this, PayActivity::class.java)
-                    .putExtra(PayActivity.EXTRA_COMANDA_ID, c.id)
-                    .putExtra(PayActivity.EXTRA_AMOUNT, c.restante),
-            )
+        binding.btnCadastro.setOnClickListener {
+            cadastroLauncher.launch(Intent(this, CadastroActivity::class.java))
         }
+        binding.btnQr.setOnClickListener { startQr() }
+        binding.btnPay.setOnClickListener { closeAndPay() }
+        binding.btnReleaseCard.setOnClickListener { releaseCard() }
         binding.btnExitMode.setOnClickListener {
             startActivity(Intent(this, ExitActivity::class.java))
         }
@@ -90,7 +115,35 @@ class PosActivity : AppCompatActivity() {
                 bindComanda()
                 toast("Comanda #${res.comanda.numero}")
             } catch (e: Exception) {
-                toast(e.message ?: "Falha NFC")
+                toast(e.message ?: "Falha ao ler cartão/pulseira")
+            }
+        }
+    }
+
+    private fun startQr() {
+        val typed = binding.inputUid.text.toString().trim()
+        if (typed.startsWith("PDVQR:", ignoreCase = true)) {
+            openQr(typed)
+            return
+        }
+        qrLauncher.launch(
+            ScanOptions()
+                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                .setPrompt("Aponte para o QR do cliente")
+                .setBeepEnabled(false)
+                .setOrientationLocked(true),
+        )
+    }
+
+    private fun openQr(code: String) {
+        lifecycleScope.launch {
+            try {
+                val res = ApiClient.get().openByQr(OpenQrRequest(codigo = code))
+                comanda = res.comanda
+                bindComanda()
+                toast("Venda QR #${res.comanda.numero}")
+            } catch (e: Exception) {
+                toast(e.message ?: "QR Code inválido")
             }
         }
     }
@@ -119,7 +172,11 @@ class PosActivity : AppCompatActivity() {
 
     private fun addProduct(p: ProductDto) {
         val c = comanda ?: run {
-            toast("Aproxime a pulseira ou abra uma venda avulsa")
+            toast("Identifique a venda: cartão, pulseira, QR ou avulso")
+            return
+        }
+        if (c.status != "open") {
+            toast("Conta já fechada")
             return
         }
         lifecycleScope.launch {
@@ -131,6 +188,41 @@ class PosActivity : AppCompatActivity() {
                 bindComanda()
             } catch (e: Exception) {
                 toast(e.message ?: "Erro ao adicionar")
+            }
+        }
+    }
+
+    private fun closeAndPay() {
+        val c = comanda ?: return
+        lifecycleScope.launch {
+            try {
+                if (c.status == "open") {
+                    comanda = ApiClient.get().closeComanda(c.id)
+                    bindComanda()
+                }
+                val closed = comanda ?: return@launch
+                payLauncher.launch(
+                    Intent(this@PosActivity, PayActivity::class.java)
+                        .putExtra(PayActivity.EXTRA_COMANDA_ID, closed.id)
+                        .putExtra(PayActivity.EXTRA_AMOUNT, closed.restante)
+                        .putExtra(PayActivity.EXTRA_CARD_UID, closed.card_uid),
+                )
+            } catch (e: Exception) {
+                toast(e.message ?: "Não foi possível fechar a conta")
+            }
+        }
+    }
+
+    private fun releaseCard() {
+        val uid = comanda?.card_uid ?: return
+        lifecycleScope.launch {
+            try {
+                ApiClient.get().exitRelease(ExitReleaseRequest(uid))
+                toast("Cartão/pulseira liberado")
+                comanda = null
+                bindComanda()
+            } catch (e: Exception) {
+                toast(e.message ?: "Não foi possível liberar o cartão")
             }
         }
     }
@@ -151,19 +243,24 @@ class PosActivity : AppCompatActivity() {
             binding.txtComanda.text = "Nenhuma comanda"
             binding.txtTotal.text = "Total: R$ 0,00"
             binding.btnPay.isEnabled = false
+            binding.btnReleaseCard.visibility = View.GONE
             return
         }
         val who = c.cliente_nome ?: c.card_uid ?: "Venda avulsa"
         binding.txtComanda.text = "Comanda #${c.numero} · $who · ${c.status}"
         binding.txtTotal.text = "Restante: R$ %.2f".format(c.restante)
         binding.btnPay.isEnabled = c.restante > 0.009 && c.status != "paid"
+        val canRelease = c.status == "paid" && !c.card_uid.isNullOrBlank()
+        binding.btnReleaseCard.visibility = if (canRelease) View.VISIBLE else View.GONE
+        if (c.status == "paid" && c.card_uid.isNullOrBlank()) {
+            binding.txtComanda.text = "Venda avulsa #${c.numero} paga"
+        }
     }
 
     private fun toast(msg: String) =
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     companion object {
-        /** UID cadastrado no ambiente de certificação (tenant Bar Demo). */
         private const val HOMOLOG_UID = "HOMOLOG01"
     }
 

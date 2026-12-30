@@ -48,7 +48,7 @@ export class ExitController {
   }
 
   @Post('release')
-  @Roles('exit', 'admin', 'super_admin')
+  @Roles('exit', 'admin', 'super_admin', 'operator')
   release(
     @TenantId() tenantId: string,
     @Body() dto: ExitReleaseDto,

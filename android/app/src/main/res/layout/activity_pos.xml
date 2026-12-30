@@ -10,25 +10,25 @@
         android:id="@+id/txtHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Pulseira ou venda avulsa"
+        android:text="Cartão, pulseira, QR ou avulso"
         android:textColor="@color/amber"
-        android:textSize="22sp"
+        android:textSize="20sp"
         android:textStyle="bold" />
 
     <TextView
         android:id="@+id/txtComanda"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Aguardando pulseira ou venda avulsa"
+        android:text="Aguardando cartão, pulseira, QR ou venda avulsa"
         android:textColor="@color/muted"
-        android:textSize="16sp"
-        android:layout_marginBottom="8dp" />
+        android:textSize="15sp"
+        android:layout_marginBottom="6dp" />
 
     <EditText
         android:id="@+id/inputUid"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:hint="UID NFC"
+        android:layout_height="52dp"
+        android:hint="UID NFC ou código QR"
         android:textColor="@color/text"
         android:textColorHint="@color/muted"
         android:background="@color/surface"
@@ -38,16 +38,16 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="6dp"
         android:orientation="horizontal">
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnTap"
             style="@style/PosButton"
             android:layout_width="0dp"
-            android:layout_height="64dp"
+            android:layout_height="56dp"
             android:layout_weight="1"
-            android:text="Ler pulseira"
+            android:text="Cartão/Pulseira"
             android:backgroundTint="@color/amber"
             android:textColor="@color/bg" />
 
@@ -55,11 +55,39 @@
             android:id="@+id/btnWalkIn"
             style="@style/PosButton"
             android:layout_width="0dp"
-            android:layout_height="64dp"
-            android:layout_marginStart="8dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:text="Venda avulsa"
             android:backgroundTint="@color/teal"
+            android:textColor="@android:color/white" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnQr"
+            style="@style/PosButton"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_weight="1"
+            android:text="QR Code"
+            android:backgroundTint="@color/blue"
+            android:textColor="@android:color/white" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCadastro"
+            style="@style/PosButton"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:text="Cadastrar"
+            android:backgroundTint="@color/indigo"
             android:textColor="@android:color/white" />
     </LinearLayout>
 
@@ -76,10 +104,10 @@
         android:layout_height="wrap_content"
         android:text="Total: R$ 0,00"
         android:textColor="@color/amber"
-        android:textSize="28sp"
+        android:textSize="26sp"
         android:textStyle="bold"
         android:gravity="center"
-        android:paddingVertical="8dp" />
+        android:paddingVertical="6dp" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -90,9 +118,9 @@
             android:id="@+id/btnPay"
             style="@style/PosButton"
             android:layout_width="0dp"
-            android:layout_height="72dp"
+            android:layout_height="64dp"
             android:layout_weight="1"
-            android:text="PAGAR"
+            android:text="FECHAR E PAGAR"
             android:backgroundTint="@color/teal"
             android:textColor="@android:color/white"
             android:enabled="false" />
@@ -100,12 +128,22 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnExitMode"
             android:layout_width="0dp"
-            android:layout_height="72dp"
+            android:layout_height="64dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="6dp"
             android:text="Saída"
             android:backgroundTint="@color/surface"
             android:textColor="@color/text"
             android:textSize="18sp" />
     </LinearLayout>
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnReleaseCard"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_marginTop="6dp"
+        android:text="Liberar cartão / pulseira"
+        android:backgroundTint="@color/amber"
+        android:textColor="@color/bg"
+        android:visibility="gone" />
 </LinearLayout>

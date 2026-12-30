@@ -175,6 +175,7 @@ dependencies {
     implementation("com.squareup.retrofit2:retrofit:2.9.0")
     implementation("com.squareup.retrofit2:converter-gson:2.9.0")
     implementation("com.google.code.gson:gson:2.10.1")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     // Só no flavor pagbank (terminal Moderninha / SmartPOS)
     "pagbankImplementation"("br.com.uol.pagseguro.plugpagservice.wrapper:wrapper:1.35.0")

@@ -62,6 +62,17 @@ export class CardsService {
     return uid.replace(/:/g, '').toUpperCase();
   }
 
+  async findBySessionToken(tenantId: string, token: string): Promise<Card> {
+    const card = await this.cardsRepo.findOne({
+      where: { tenantId, sessionToken: token },
+      relations: { event: true },
+    });
+    if (!card) {
+      throw new NotFoundException('QR Code não encontrado ou visita encerrada');
+    }
+    return card;
+  }
+
   async findByUid(tenantId: string, uid: string): Promise<Card> {
     const normalized = this.normalizeUid(uid);
     const card = await this.cardsRepo.findOne({

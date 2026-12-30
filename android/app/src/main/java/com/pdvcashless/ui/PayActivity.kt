@@ -26,6 +26,7 @@ class PayActivity : AppCompatActivity() {
     private lateinit var binding: ActivityPayBinding
     private lateinit var comandaId: String
     private var amount: Double = 0.0
+    private var cardUid: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,6 +38,7 @@ class PayActivity : AppCompatActivity() {
             finish()
             return
         }
+        cardUid = intent.getStringExtra(EXTRA_CARD_UID)
         amount = intent.getDoubleExtra(EXTRA_AMOUNT, 0.0)
         binding.txtPayAmount.text = "R$ %.2f".format(amount)
 
@@ -136,8 +138,13 @@ class PayActivity : AppCompatActivity() {
                     )
                 }
 
-                binding.txtPayStatus.text = "Pago!"
+                binding.txtPayStatus.text = if (cardUid.isNullOrBlank()) {
+                    "Pago!"
+                } else {
+                    "Pago! Libere o cartão ou a pulseira."
+                }
                 Toast.makeText(this@PayActivity, "Pagamento aprovado", Toast.LENGTH_LONG).show()
+                setResult(RESULT_OK)
                 finish()
             } catch (e: Exception) {
                 binding.txtPayStatus.text = e.message ?: "Erro"
@@ -169,5 +176,6 @@ class PayActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_COMANDA_ID = "comanda_id"
         const val EXTRA_AMOUNT = "amount"
+        const val EXTRA_CARD_UID = "card_uid"
     }
 }

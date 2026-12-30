@@ -22,6 +22,7 @@ export function TerminalShell({
     { to: '/t/recarga', label: 'Recarga', show: can(role, 'recharge.create') },
     { to: '/t/caixa', label: 'Caixa', show: can(role, 'cash.open') },
     { to: '/t/pos', label: 'PDV', show: can(role, 'pos.sell') },
+    { to: '/t/cadastro', label: 'Clientes', show: can(role, 'customers.manage') || can(role, 'pos.sell') },
   ].filter((l) => l.show);
 
   const doLogout = async () => {

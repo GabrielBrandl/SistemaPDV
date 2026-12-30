@@ -12,6 +12,7 @@ import {
   AddComandaItemsDto,
   CloseComandaDto,
   NfcTapDto,
+  OpenQrDto,
   OpenWalkInDto,
   PayComandaDto,
 } from './dto/comanda.dto';
@@ -42,6 +43,15 @@ export class ComandasController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.comandasService.nfcTap(tenantId, dto, user.id);
+  }
+
+  @Post('qr')
+  openByQr(
+    @TenantId() tenantId: string,
+    @Body() dto: OpenQrDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.comandasService.openByQr(tenantId, dto, user.id);
   }
 
   @Post('avulsa')
