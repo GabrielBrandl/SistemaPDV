@@ -10,7 +10,7 @@ export class CreatePixPaymentDto {
   @Min(0.01)
   valor?: number;
 
-  /** Flavor da maquininha: cielo | mercadopago | pagbank | demo */
+  /** Flavor da maquininha: cielo | mercadopago | pagbank | getnet | demo */
   @IsOptional()
   @IsString()
   provider?: string;

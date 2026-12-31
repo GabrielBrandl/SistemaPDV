@@ -361,7 +361,7 @@ export class CardsService {
       await queryRunner.commitTransaction();
 
       if (cashSessionId && dto.forma_pagamento === 'dinheiro') {
-        await this.cash.addMovement(cashSessionId, {
+        await this.cash.addMovement(tenantId, cashSessionId, {
           tipo: CashMovementType.RECHARGE,
           valor: dto.valor,
           forma: 'dinheiro',
@@ -480,9 +480,12 @@ export class CardsService {
     }
   }
 
-  async rollback(reservaId: string) {
-    const reserve = await this.reservesRepo.findOne({ where: { id: reservaId } });
-    if (!reserve) {
+  async rollback(tenantId: string, reservaId: string) {
+    const reserve = await this.reservesRepo.findOne({
+      where: { id: reservaId },
+      relations: { card: true },
+    });
+    if (!reserve || reserve.card?.tenantId !== tenantId) {
       throw new NotFoundException('Reserva não encontrada');
     }
     if (reserve.status === ReserveStatus.CONFIRMED) {

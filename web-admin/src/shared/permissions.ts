@@ -96,7 +96,7 @@ export const ROLE_PERMISSIONS: Record<AppRole, Permission[]> = {
     'cash.open',
     'cash.close',
   ],
-  bartender: ['pos.sell', 'products.manage', 'customers.manage'],
+  bartender: ['pos.sell', 'customers.manage'],
   exit: ['exit.control'],
 };
 

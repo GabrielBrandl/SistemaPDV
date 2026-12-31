@@ -7,17 +7,27 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { Repository } from 'typeorm';
-import { Tenant, User, UserRole } from '../database/entities';
+import { IsNull, Repository } from 'typeorm';
+import { RefreshToken, Tenant, User, UserRole } from '../database/entities';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { assertTenantAssignableRole } from './assignable-roles';
 
 @Injectable()
 export class UsersService {
   constructor(
     @InjectRepository(User) private readonly usersRepo: Repository<User>,
     @InjectRepository(Tenant) private readonly tenantsRepo: Repository<Tenant>,
+    @InjectRepository(RefreshToken)
+    private readonly refreshRepo: Repository<RefreshToken>,
   ) {}
+
+  private async revokeSessions(userId: string) {
+    await this.refreshRepo.update(
+      { userId, revokedAt: IsNull() },
+      { revokedAt: new Date() },
+    );
+  }
 
   async listForTenant(tenantId: string) {
     return this.usersRepo.find({
@@ -28,9 +38,7 @@ export class UsersService {
   }
 
   async create(tenantId: string, dto: CreateUserDto) {
-    if (dto.role === UserRole.SUPER_ADMIN) {
-      throw new ForbiddenException('Não é possível criar super_admin aqui');
-    }
+    assertTenantAssignableRole(dto.role);
     const tenant = await this.tenantsRepo.findOne({ where: { id: tenantId } });
     if (!tenant) throw new NotFoundException('Tenant não encontrado');
 
@@ -79,16 +87,17 @@ export class UsersService {
       where: { id: userId, tenantId },
     });
     if (!user) throw new NotFoundException('Usuário não encontrado');
-    if (user.role === UserRole.SUPER_ADMIN) {
+    if (
+      user.role === UserRole.SUPER_ADMIN ||
+      user.role === UserRole.PLATFORM_ADMIN
+    ) {
       throw new ForbiddenException('Usuário protegido');
     }
 
     if (dto.name !== undefined) user.name = dto.name;
     if (dto.telefone !== undefined) user.telefone = dto.telefone;
     if (dto.role !== undefined) {
-      if (dto.role === UserRole.SUPER_ADMIN) {
-        throw new ForbiddenException('Role inválida');
-      }
+      assertTenantAssignableRole(dto.role);
       user.role = dto.role;
     }
     if (dto.ativo !== undefined) {
@@ -110,6 +119,9 @@ export class UsersService {
     }
 
     const saved = await this.usersRepo.save(user);
+    if (dto.password || dto.role !== undefined || dto.ativo === false) {
+      await this.revokeSessions(saved.id);
+    }
     return {
       id: saved.id,
       email: saved.email,

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
-import { IsNumber, IsOptional, IsString, IsUUID, Min } from 'class-validator';
+import { IsEnum, IsNumber, IsOptional, IsString, IsUUID, Min } from 'class-validator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PermissionsGuard, RequirePermission } from '../common/guards/permissions.guard';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
@@ -28,10 +28,11 @@ class CloseCashDto {
 }
 
 class MovementDto {
-  @IsString()
+  @IsEnum(CashMovementType)
   tipo: CashMovementType;
 
   @IsNumber()
+  @Min(0.01)
   valor: number;
 
   @IsOptional()
@@ -98,8 +99,7 @@ export class CashController {
     @Param('id') id: string,
     @Body() dto: MovementDto,
   ) {
-    void tenantId;
-    return this.cashService.addMovement(id, {
+    return this.cashService.addMovement(tenantId, id, {
       tipo: dto.tipo,
       valor: dto.valor,
       forma: dto.forma,

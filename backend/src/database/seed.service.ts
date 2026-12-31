@@ -34,6 +34,13 @@ export class SeedService implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
+    const production = (process.env.NODE_ENV || '').toLowerCase() === 'production';
+    if (production) {
+      this.logger.log('Seed de contas demo desativado em produção');
+      await this.ensureCatalogForTenants();
+      return;
+    }
+
     const userCount = await this.usersRepo.count();
     if (userCount === 0) {
       await this.fullSeed();
@@ -135,7 +142,7 @@ export class SeedService implements OnModuleInit {
         ativo: true,
       }),
     );
-    this.logger.log('Super admin criado: super@pdv.local / super123');
+    this.logger.log('Super admin de desenvolvimento criado');
   }
 
   private async ensureExitUser() {
@@ -157,7 +164,7 @@ export class SeedService implements OnModuleInit {
         tenantId: tenant.id,
       }),
     );
-    this.logger.log('Usuário de saída criado: saida@pdv.local / saida123');
+    this.logger.log('Usuário de saída de desenvolvimento criado');
   }
 
   private async fullSeed() {
@@ -299,8 +306,6 @@ export class SeedService implements OnModuleInit {
     );
 
     this.logger.log(`Tenant demo: ${tenant.slug}`);
-    this.logger.log(`Admin: ${admin.email} / admin123`);
-    this.logger.log('Saída: saida@pdv.local / saida123');
-    this.logger.log('Super: super@pdv.local / super123');
+    this.logger.log('Contas demo criadas para desenvolvimento local');
   }
 }

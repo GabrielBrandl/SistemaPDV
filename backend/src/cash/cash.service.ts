@@ -168,6 +168,7 @@ export class CashService {
   }
 
   async addMovement(
+    tenantId: string,
     sessionId: string,
     data: {
       tipo: CashMovementType;
@@ -180,9 +181,23 @@ export class CashService {
       isEntrada?: boolean;
     },
   ) {
-    const session = await this.sessionsRepo.findOne({ where: { id: sessionId } });
+    const session = await this.sessionsRepo.findOne({
+      where: { id: sessionId, tenantId },
+    });
     if (!session || session.status !== CashSessionStatus.OPEN) {
       throw new BadRequestException('Caixa fechado');
+    }
+
+    const operatorTypes = [
+      CashMovementType.WITHDRAWAL,
+      CashMovementType.DEPOSIT,
+      CashMovementType.ADJUSTMENT,
+    ];
+    if (!data.referenciaTipo && !operatorTypes.includes(data.tipo)) {
+      throw new BadRequestException('Tipo de movimento não permitido nesta operação');
+    }
+    if (Number(data.valor) <= 0) {
+      throw new BadRequestException('Valor deve ser maior que zero');
     }
 
     const movement = await this.movementsRepo.save(

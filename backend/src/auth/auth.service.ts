@@ -14,8 +14,9 @@ import {
   TenantStatus,
   User,
 } from '../database/entities';
-import { homePathForRole, normalizeRole } from '../shared/permissions';
+import { can, homePathForRole, normalizeRole } from '../shared/permissions';
 import { AuditService } from '../audit/audit.service';
+import type { AuthUser } from '../common/types/auth-user';
 
 @Injectable()
 export class AuthService {
@@ -216,22 +217,39 @@ export class AuthService {
     throw new UnauthorizedException('PIN inválido');
   }
 
-  async setPin(userId: string, pin: string, actorRole: string) {
+  async setPin(actor: AuthUser, targetUserId: string, pin: string) {
     if (!/^\d{4,6}$/.test(pin)) {
       throw new ForbiddenException('PIN deve ter 4 a 6 dígitos');
     }
-    const user = await this.usersRepo.findOne({ where: { id: userId } });
+    const user = await this.usersRepo.findOne({ where: { id: targetUserId } });
     if (!user) throw new UnauthorizedException('Usuário não encontrado');
+
+    const isSelf = actor.id === user.id;
+    const sameTenant = Boolean(actor.tenantId && actor.tenantId === user.tenantId);
+    const canManageTeam = can(actor.role, 'team.manage');
+    if (!isSelf && !(canManageTeam && sameTenant)) {
+      throw new ForbiddenException('Sem permissão para definir PIN deste usuário');
+    }
+
     user.pinHash = await bcrypt.hash(pin, 10);
     await this.usersRepo.save(user);
     await this.audit.log({
       tenantId: user.tenantId,
-      actorUserId: userId,
+      actorUserId: actor.id,
       acao: 'auth.set_pin',
       entidadeTipo: 'user',
-      entidadeId: userId,
-      detalhe: `role=${actorRole}`,
+      entidadeId: user.id,
+      detalhe: `role=${actor.role}`,
     });
     return { ok: true };
+  }
+
+  async revokeUserSessions(userId: string) {
+    await this.refreshRepo
+      .createQueryBuilder()
+      .update(RefreshToken)
+      .set({ revokedAt: new Date() })
+      .where('user_id = :userId AND revoked_at IS NULL', { userId })
+      .execute();
   }
 }

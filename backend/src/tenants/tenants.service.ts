@@ -20,6 +20,7 @@ import { OnboardTenantDto } from './dto/onboard-tenant.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
 import { EventsService } from '../events/events.service';
 import { CategoriesService } from '../products/categories.service';
+import { sanitizeTenant } from '../common/sanitize-tenant';
 
 @Injectable()
 export class TenantsService {
@@ -30,14 +31,19 @@ export class TenantsService {
     private readonly categoriesService: CategoriesService,
   ) {}
 
-  findAll() {
-    return this.tenantsRepo.find({ order: { criadoEm: 'DESC' } });
+  async findAll() {
+    const tenants = await this.tenantsRepo.find({ order: { criadoEm: 'DESC' } });
+    return tenants.map((tenant) => sanitizeTenant(tenant));
   }
 
   async findOne(id: string) {
     const tenant = await this.tenantsRepo.findOne({ where: { id } });
     if (!tenant) throw new NotFoundException('Tenant não encontrado');
     return tenant;
+  }
+
+  async findOnePublic(id: string) {
+    return sanitizeTenant(await this.findOne(id));
   }
 
   async findBySlug(slug: string) {
@@ -134,7 +140,7 @@ export class TenantsService {
 
     return {
       tenant: {
-        ...tenant,
+        ...sanitizeTenant(tenant),
         plan_def: getPlanDefinition(tenant.plano),
       },
       admin: {
@@ -176,21 +182,7 @@ export class TenantsService {
     if (dto.max_terminais !== undefined) tenant.maxTerminais = dto.max_terminais;
     if (dto.max_eventos !== undefined) tenant.maxEventos = dto.max_eventos;
     if (dto.max_usuarios !== undefined) tenant.maxUsuarios = dto.max_usuarios;
-    return this.tenantsRepo.save(tenant);
-  }
-
-  private sanitizeTenant(tenant: Tenant) {
-    const { focusNfeToken, ...rest } = tenant;
-    return {
-      ...rest,
-      focusNfeToken: undefined,
-      focus_nfe_token_configured: Boolean(focusNfeToken?.trim()),
-      focus_nfe_token_masked: focusNfeToken?.trim()
-        ? focusNfeToken.trim().length <= 8
-          ? '****'
-          : `${focusNfeToken.trim().slice(0, 4)}…${focusNfeToken.trim().slice(-4)}`
-        : null,
-    };
+    return sanitizeTenant(await this.tenantsRepo.save(tenant));
   }
 
   async getStats(id: string) {
@@ -199,7 +191,7 @@ export class TenantsService {
       where: { tenantId: id, ativo: true },
     });
     return {
-      tenant: this.sanitizeTenant(tenant),
+      tenant: sanitizeTenant(tenant),
       usuarios: users,
       plan_def: getPlanDefinition(tenant.plano),
     };

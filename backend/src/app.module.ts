@@ -40,8 +40,13 @@ import { HealthController } from './health.controller';
         const dbUrl = config.get<string>('DATABASE_URL');
         const dbType = config.get<string>('DB_TYPE', dbUrl ? 'postgres' : 'sqlite');
         const dbHost = config.get<string>('DB_HOST');
-        const sync =
-          (config.get<string>('TYPEORM_SYNC') || 'true').toLowerCase() !== 'false';
+        const syncEnv = config.get<string>('TYPEORM_SYNC');
+        const production =
+          (config.get<string>('NODE_ENV') || process.env.NODE_ENV || '')
+            .toLowerCase() === 'production';
+        const sync = syncEnv
+          ? syncEnv.toLowerCase() !== 'false'
+          : !production;
 
         if (dbType === 'postgres') {
           const sslEnabled = ['true', '1', 'require'].includes(

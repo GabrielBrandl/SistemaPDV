@@ -23,6 +23,7 @@ import {
 } from '../database/entities';
 import { applyPlanLimits, getPlanDefinition, PLAN_CATALOG } from '../plans/plans.config';
 import { ProvisionCompanyDto } from './dto/provision-company.dto';
+import { sanitizeTenant } from '../common/sanitize-tenant';
 
 @Injectable()
 export class PlatformService {
@@ -84,7 +85,7 @@ export class PlatformService {
       by_plan: byPlan,
       admins_cadastrados: users,
       faturas_pendentes: invoicesPending,
-      recentes: recent,
+      recentes: recent.map((tenant) => sanitizeTenant(tenant)),
       planos: PLAN_CATALOG,
     };
   }
@@ -105,7 +106,7 @@ export class PlatformService {
             this.comandasRepo.count({ where: { tenantId: t.id } }),
           ]);
         return {
-          ...t,
+          ...sanitizeTenant(t),
           metrics: { usuarios, eventos, terminais, cartoes, comandas },
           plan_def: getPlanDefinition(t.plano),
         };
@@ -163,7 +164,7 @@ export class PlatformService {
       .getRawOne<{ total: string }>();
 
     return {
-      tenant,
+      tenant: sanitizeTenant(tenant),
       plan_def: getPlanDefinition(tenant.plano),
       users,
       events,
@@ -249,7 +250,7 @@ export class PlatformService {
     });
 
     return {
-      tenant,
+      tenant: sanitizeTenant(tenant),
       admin: {
         id: admin.id,
         email: admin.email,
@@ -285,7 +286,7 @@ export class PlatformService {
       de: prev,
       para: plano,
     });
-    return tenant;
+    return sanitizeTenant(tenant);
   }
 
   async setStatus(
@@ -307,7 +308,7 @@ export class PlatformService {
       de: prev,
       para: status,
     });
-    return tenant;
+    return sanitizeTenant(tenant);
   }
 
   async updateCompany(
@@ -352,7 +353,7 @@ export class PlatformService {
       tenant.valorMensal = patch.valor_mensal;
     await this.tenantsRepo.save(tenant);
     await this.audit(id, actorUserId, 'empresa.atualizada', patch);
-    return tenant;
+    return sanitizeTenant(tenant);
   }
 
   async createInvoice(

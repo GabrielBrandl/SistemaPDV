@@ -6,13 +6,17 @@ import { createHash, randomBytes } from 'crypto';
 export class PixProvider {
   constructor(private readonly config: ConfigService) {}
 
-  get mode(): 'demo' | 'mercadopago' | 'pagbank' | 'cielo' {
+  get mode(): 'demo' | 'mercadopago' | 'pagbank' | 'cielo' | 'getnet' {
     return this.resolve(this.config.get<string>('PIX_PROVIDER'));
   }
 
-  resolve(override?: string | null): 'demo' | 'mercadopago' | 'pagbank' | 'cielo' {
+  resolve(
+    override?: string | null,
+  ): 'demo' | 'mercadopago' | 'pagbank' | 'cielo' | 'getnet' {
     const m = (override || this.config.get<string>('PIX_PROVIDER') || 'demo').toLowerCase();
-    if (m === 'mercadopago' || m === 'pagbank' || m === 'cielo') return m;
+    if (m === 'mercadopago' || m === 'pagbank' || m === 'cielo' || m === 'getnet') {
+      return m;
+    }
     return 'demo';
   }
 

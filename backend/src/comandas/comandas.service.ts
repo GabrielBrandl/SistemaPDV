@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -20,6 +21,8 @@ import { CardsService } from '../cards/cards.service';
 import { IntegrationsService } from '../integrations/integrations.service';
 import { PromotionsService } from '../promotions/promotions.service';
 import { EventsService } from '../events/events.service';
+import { can } from '../shared/permissions';
+import { AuditService } from '../audit/audit.service';
 import {
   AddComandaItemsDto,
   CloseComandaDto,
@@ -41,6 +44,7 @@ export class ComandasService {
     private readonly integrations: IntegrationsService,
     private readonly promotions: PromotionsService,
     private readonly eventsService: EventsService,
+    private readonly audit: AuditService,
   ) {}
 
   private async nextNumero(tenantId: string): Promise<number> {
@@ -448,7 +452,13 @@ export class ComandasService {
   }
 
   /** Solicita fechamento — comanda fica pendente de pagamento e não aceita mais itens */
-  async close(tenantId: string, comandaId: string, dto: CloseComandaDto, operadorId?: string) {
+  async close(
+    tenantId: string,
+    comandaId: string,
+    dto: CloseComandaDto,
+    operadorId?: string,
+    actorRole?: string,
+  ) {
     const comanda = await this.comandasRepo.findOne({
       where: { id: comandaId, tenantId },
       relations: { items: true },
@@ -461,7 +471,26 @@ export class ComandasService {
       throw new BadRequestException('Comanda sem itens');
     }
 
-    comanda.desconto = dto.desconto ?? Number(comanda.desconto);
+    const descontoAtual = Number(comanda.desconto);
+    if (dto.desconto != null && Number(dto.desconto) !== descontoAtual) {
+      if (!can(actorRole, 'refund.approve')) {
+        throw new ForbiddenException('Desconto exige aprovação de supervisor');
+      }
+      if (Number(dto.desconto) > Number(comanda.subtotal)) {
+        throw new BadRequestException('Desconto não pode ser maior que o subtotal');
+      }
+      await this.audit.log({
+        tenantId,
+        actorUserId: operadorId,
+        acao: 'comanda.desconto',
+        entidadeTipo: 'comanda',
+        entidadeId: comandaId,
+        antes: { desconto: descontoAtual },
+        depois: { desconto: Number(dto.desconto) },
+      });
+    }
+
+    comanda.desconto = dto.desconto ?? descontoAtual;
     comanda.total = Math.max(0, Number(comanda.subtotal) - Number(comanda.desconto));
     comanda.status = ComandaStatus.PENDING_PAYMENT;
     comanda.fechadaEm = new Date();
@@ -497,7 +526,13 @@ export class ComandasService {
   }
 
   /** Pagamento — só libera o cartão para nova comanda após quitação total */
-  async pay(tenantId: string, comandaId: string, dto: PayComandaDto, operadorId?: string) {
+  async pay(
+    tenantId: string,
+    comandaId: string,
+    dto: PayComandaDto,
+    operadorId?: string,
+    opts?: { fromIntent?: boolean; actorRole?: string },
+  ) {
     const comanda = await this.comandasRepo.findOne({
       where: { id: comandaId, tenantId },
       relations: { items: true, card: true },
@@ -531,7 +566,13 @@ export class ComandasService {
     const jaPago = pagosAnteriores.reduce((s, p) => s + Number(p.valor), 0);
     const total = Number(comanda.total);
     const restanteAntes = Number((total - jaPago).toFixed(2));
-    const somaPagamentos = dto.pagamentos.reduce((s, p) => s + Number(p.valor), 0);
+    const pagamentosNovos = dto.pagamentos.filter((pag) => {
+      if (!pag.referencia_externa) return true;
+      return !pagosAnteriores.some(
+        (p) => p.referenciaExterna === pag.referencia_externa,
+      );
+    });
+    const somaPagamentos = pagamentosNovos.reduce((s, p) => s + Number(p.valor), 0);
 
     if (restanteAntes <= 0) {
       await this.comandasRepo.update(
@@ -548,6 +589,10 @@ export class ComandasService {
       };
     }
 
+    if (!pagamentosNovos.length) {
+      return this.findOne(tenantId, comandaId);
+    }
+
     if (somaPagamentos <= 0) {
       throw new BadRequestException('Informe ao menos um pagamento');
     }
@@ -557,7 +602,25 @@ export class ComandasService {
       );
     }
 
-    for (const pag of dto.pagamentos) {
+    const electronic = new Set([
+      PaymentMethod.PIX,
+      PaymentMethod.CREDITO,
+      PaymentMethod.DEBITO,
+    ]);
+    if (!opts?.fromIntent) {
+      for (const pag of pagamentosNovos) {
+        if (electronic.has(pag.forma)) {
+          throw new BadRequestException(
+            'PIX e cartão devem ser confirmados pelo fluxo da maquininha',
+          );
+        }
+        if (pag.forma === PaymentMethod.CORTESIA && !can(opts?.actorRole, 'refund.approve')) {
+          throw new ForbiddenException('Cortesia exige aprovação de supervisor');
+        }
+      }
+    }
+
+    for (const pag of pagamentosNovos) {
       if (pag.forma === PaymentMethod.SALDO_PULSEIRA) {
         if (!comanda.card?.uidNfc) {
           throw new BadRequestException('Cartão da comanda não encontrado');
@@ -586,7 +649,7 @@ export class ComandasService {
       }
     }
 
-    for (const pag of dto.pagamentos) {
+    for (const pag of pagamentosNovos) {
       await this.paymentsRepo.save(
         this.paymentsRepo.create({
           comandaId: comanda.id,

@@ -244,19 +244,23 @@ export class PaymentsService {
       throw new BadRequestException('Pagamento expirado — gere um novo');
     }
 
+    const proof = (
+      dto.softpos_transaction_id ||
+      dto.provider_ref ||
+      ''
+    ).trim();
     if (dto.provider_ref) intent.providerRef = dto.provider_ref;
     if (dto.softpos_transaction_id) {
       intent.providerRef = dto.softpos_transaction_id;
     }
 
-    if (
-      intent.channel === PaymentIntentChannel.CARD_CONTACTLESS &&
-      intent.provider !== 'demo' &&
-      !dto.softpos_transaction_id &&
-      !dto.provider_ref
-    ) {
+    const onDevicePix =
+      intent.channel === PaymentIntentChannel.PIX &&
+      ['cielo', 'getnet', 'pagbank'].includes(intent.provider);
+
+    if (intent.provider !== 'demo' && !proof && !onDevicePix) {
       throw new BadRequestException(
-        'Confirmação SoftPOS exige softpos_transaction_id (retorno da maquininha)',
+        'Confirmação exige comprovante da maquininha ou do PSP (softpos_transaction_id)',
       );
     }
 
@@ -286,6 +290,7 @@ export class PaymentsService {
         ],
       },
       operadorId ?? intent.operadorId ?? undefined,
+      { fromIntent: true },
     );
 
     return {
@@ -313,7 +318,7 @@ export class PaymentsService {
     return {
       strategy: 'smartpos',
       description:
-        'PDV na maquininha: pulseira NFC do cliente + PIX/débito/crédito no terminal (Cielo Smart, Mercado Pago Point ou PagBank).',
+        'PDV na maquininha: cartão NFC, QR, CPF ou venda avulsa + PIX/débito/crédito no terminal (Cielo, Getnet, Mercado Pago ou PagBank).',
       pix: { provider: this.pix.mode },
       softpos: { provider: this.softpos.mode },
       channels: ['pix', 'card_contactless', 'terminal'],
@@ -340,6 +345,15 @@ export class PaymentsService {
           name: 'PagBank SmartPOS',
           integration: 'plugpag',
           ready: this.softpos.mode === 'pagbank',
+        },
+        getnet: {
+          name: 'Getnet Get Smart',
+          integration: 'deep_link',
+          docs: 'https://getstore.getnet.com.br/docs/integracao-pagamento/pagamento-deeplink/',
+          flavor: 'getnet',
+          ready: this.softpos.mode === 'getnet',
+          note:
+            'Pagamento on-device: APK flavor getnet dispara getnet://pagamento/v3/payment. PIX só pelo app de pagamento Getnet.',
         },
       },
     };

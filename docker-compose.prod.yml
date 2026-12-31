@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${DB_USER:-pdv}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-pdv_secret}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_DB: ${DB_NAME:-pdv_nfc}
     volumes:
       - pdv_pgdata:/var/lib/postgresql/data
@@ -34,14 +34,16 @@ services:
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_USER: ${DB_USER:-pdv}
-      DB_PASSWORD: ${DB_PASSWORD:-pdv_secret}
+      DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME:-pdv_nfc}
       DB_SSL: "false"
       # Prefer discrete DB_* vars (passwords with !/@ break URL form)
-      JWT_SECRET: ${JWT_SECRET:-change_me}
+      JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
       JWT_REFRESH_DAYS: ${JWT_REFRESH_DAYS:-14}
-      TYPEORM_SYNC: ${TYPEORM_SYNC:-true}
+      TYPEORM_SYNC: ${TYPEORM_SYNC:-false}
+      NODE_ENV: production
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       PORT: "3000"
       APP_DOMAIN: ${APP_DOMAIN:-}
       SUPABASE_URL: ${SUPABASE_URL:-}

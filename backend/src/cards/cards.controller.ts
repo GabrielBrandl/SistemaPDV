@@ -136,7 +136,7 @@ export class CardsController {
 
   @Post('reserves/:id/rollback')
   @RequirePermission('pos.sell')
-  rollback(@Param('id') id: string) {
-    return this.cardsService.rollback(id);
+  rollback(@TenantId() tenantId: string, @Param('id') id: string) {
+    return this.cardsService.rollback(tenantId, id);
   }
 }

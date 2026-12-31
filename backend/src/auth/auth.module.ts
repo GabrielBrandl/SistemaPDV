@@ -9,6 +9,7 @@ import { RefreshToken } from '../database/entities/refresh-token.entity';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
+import { resolveJwtSecret } from './jwt-secret';
 
 @Module({
   imports: [
@@ -18,7 +19,7 @@ import { JwtStrategy } from './jwt.strategy';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        secret: config.get<string>('JWT_SECRET', 'pdv_dev_secret'),
+        secret: resolveJwtSecret(config.get<string>('JWT_SECRET')),
         signOptions: {
           expiresIn: config.get('JWT_EXPIRES_IN', '15m'),
         },
