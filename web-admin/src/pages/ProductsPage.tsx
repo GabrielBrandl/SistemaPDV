@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { getErrorMessage } from '../services/api';
 import { useAuthStore } from '../store/auth';
+import { formatBRL } from '../shared/format';
+import { Button } from '../components/ui/Button';
 
 type Tab = 'produtos' | 'categorias' | 'promocoes';
+type StatusFilter = 'ativos' | 'inativos' | 'todos';
 
 type Category = { id: string; nome: string; ativo: boolean; ordem: number };
 type Product = {
@@ -13,6 +16,7 @@ type Product = {
   preco: number;
   preco_original?: number;
   ativo: boolean;
+  pode_excluir?: boolean;
   promocao?: { nome: string; descricao: string } | null;
 };
 type Promotion = {
@@ -55,18 +59,32 @@ const emptyPromo = {
   dias_semana: [] as number[],
 };
 
+const fieldClass =
+  'mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100';
+
+function catalogPrice(product: Product) {
+  return Number(product.preco_original ?? product.preco);
+}
+
 export function ProductsPage() {
   const eventId = useAuthStore((s) => s.eventId);
   const setEventId = useAuthStore((s) => s.setEventId);
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>('produtos');
   const [error, setError] = useState('');
+  const [busca, setBusca] = useState('');
+  const [filtroCategoria, setFiltroCategoria] = useState('Todas');
+  const [filtroStatus, setFiltroStatus] = useState<StatusFilter>('ativos');
 
   const [nome, setNome] = useState('');
   const [preco, setPreco] = useState('');
-  const [categoria, setCategoria] = useState('Bebidas');
+  const [categoria, setCategoria] = useState('');
   const [novaCategoria, setNovaCategoria] = useState('');
   const [promo, setPromo] = useState(emptyPromo);
+  const [editing, setEditing] = useState<Product | null>(null);
+  const [editNome, setEditNome] = useState('');
+  const [editPreco, setEditPreco] = useState('');
+  const [editCategoria, setEditCategoria] = useState('');
 
   const eventsQuery = useQuery({
     queryKey: ['events'],
@@ -102,6 +120,25 @@ export function ProductsPage() {
     [categories],
   );
 
+  useEffect(() => {
+    if (!categoria && activeCategories[0]?.nome) {
+      setCategoria(activeCategories[0].nome);
+    }
+  }, [activeCategories, categoria]);
+
+  const filteredProducts = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    return (products || []).filter((p) => {
+      if (filtroStatus === 'ativos' && !p.ativo) return false;
+      if (filtroStatus === 'inativos' && p.ativo) return false;
+      if (filtroCategoria !== 'Todas' && (p.categoria || 'Outros') !== filtroCategoria) {
+        return false;
+      }
+      if (q && !p.nome.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [products, busca, filtroCategoria, filtroStatus]);
+
   const createProduct = useMutation({
     mutationFn: () => {
       if (!eventId) throw new Error('Nenhum evento ativo. Recarregue a página.');
@@ -123,11 +160,47 @@ export function ProductsPage() {
     onError: (err) => setError(getErrorMessage(err, 'Não foi possível salvar o produto')),
   });
 
+  const updateProduct = useMutation({
+    mutationFn: () => {
+      if (!editing) throw new Error('Nenhum produto selecionado');
+      if (!editNome.trim()) throw new Error('Informe o nome do produto');
+      if (editPreco === '' || Number(editPreco) < 0) {
+        throw new Error('Informe um preço válido');
+      }
+      return api.patch(`/products/${editing.id}`, {
+        nome: editNome.trim(),
+        preco: Number(editPreco),
+        categoria: editCategoria,
+      });
+    },
+    onSuccess: () => {
+      setEditing(null);
+      setError('');
+      queryClient.invalidateQueries({ queryKey: ['products', eventId] });
+    },
+    onError: (err) => setError(getErrorMessage(err, 'Não foi possível atualizar o produto')),
+  });
+
   const toggleProduct = useMutation({
     mutationFn: (product: Product) =>
       api.patch(`/products/${product.id}`, { ativo: !product.ativo }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['products', eventId] }),
     onError: (err) => setError(getErrorMessage(err, 'Não foi possível atualizar o produto')),
+  });
+
+  const deleteProduct = useMutation({
+    mutationFn: (product: Product) => api.delete(`/products/${product.id}`),
+    onSuccess: () => {
+      setError('');
+      queryClient.invalidateQueries({ queryKey: ['products', eventId] });
+    },
+    onError: (err) =>
+      setError(
+        getErrorMessage(
+          err,
+          'Não foi possível excluir. Se o produto já foi vendido, inative-o.',
+        ),
+      ),
   });
 
   const createCategory = useMutation({
@@ -183,11 +256,36 @@ export function ProductsPage() {
     },
   });
 
+  function openEdit(product: Product) {
+    setEditing(product);
+    setEditNome(product.nome);
+    setEditPreco(String(catalogPrice(product)));
+    setEditCategoria(product.categoria || activeCategories[0]?.nome || '');
+    setError('');
+  }
+
+  function confirmDelete(product: Product) {
+    if (!product.pode_excluir) {
+      setError(
+        `${product.nome} já foi vendido. Inative para tirar da venda e manter o histórico.`,
+      );
+      return;
+    }
+    if (
+      window.confirm(
+        `Excluir ${product.nome}? Esta ação só vale para produto que nunca foi vendido.`,
+      )
+    ) {
+      deleteProduct.mutate(product);
+    }
+  }
+
   return (
     <div>
       <h2 className="mb-2 text-2xl font-bold">Cardápio</h2>
       <p className="mb-6 text-sm text-slate-400">
-        Cadastre categorias, produtos e promoções como cerveja em dobro ou happy hour.
+        Cadastre, edite o preço, inative o que saiu da venda e exclua só o que
+        nunca foi vendido.
       </p>
 
       <div className="mb-6 flex flex-wrap gap-2">
@@ -228,7 +326,13 @@ export function ProductsPage() {
 
       {tab === 'produtos' && (
         <>
-          <div className="mb-6 rounded-xl border border-slate-800 bg-slate-900 p-5">
+          <form
+            className="mb-6 rounded-xl border border-slate-800 bg-slate-900 p-5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              createProduct.mutate();
+            }}
+          >
             <h3 className="mb-4 font-semibold">Novo produto</h3>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
               <label className="block text-xs text-slate-400">
@@ -237,7 +341,7 @@ export function ProductsPage() {
                   placeholder="Ex.: Heineken"
                   value={nome}
                   onChange={(e) => setNome(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                  className={fieldClass}
                 />
               </label>
               <label className="block text-xs text-slate-400">
@@ -249,7 +353,7 @@ export function ProductsPage() {
                   step="0.01"
                   value={preco}
                   onChange={(e) => setPreco(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                  className={fieldClass}
                 />
               </label>
               <label className="block text-xs text-slate-400">
@@ -257,7 +361,7 @@ export function ProductsPage() {
                 <select
                   value={categoria}
                   onChange={(e) => setCategoria(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                  className={fieldClass}
                 >
                   {activeCategories.map((c) => (
                     <option key={c.id} value={c.nome}>
@@ -266,18 +370,111 @@ export function ProductsPage() {
                   ))}
                 </select>
               </label>
-              <button
-                type="button"
-                disabled={!eventId || createProduct.isPending}
-                onClick={() => createProduct.mutate()}
-                className="self-end rounded-lg bg-amber-500 py-2 font-semibold text-slate-900 disabled:opacity-50"
+              <Button
+                className="self-end"
+                type="submit"
+                disabled={!eventId}
+                loading={createProduct.isPending}
               >
-                {createProduct.isPending ? 'Salvando…' : 'Adicionar'}
-              </button>
+                Adicionar
+              </Button>
             </div>
+          </form>
+
+          <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+            <label className="block text-xs text-slate-400">
+              Buscar
+              <input
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Nome do produto"
+                className={fieldClass}
+              />
+            </label>
+            <label className="block text-xs text-slate-400">
+              Categoria
+              <select
+                value={filtroCategoria}
+                onChange={(e) => setFiltroCategoria(e.target.value)}
+                className={fieldClass}
+              >
+                <option value="Todas">Todas</option>
+                {activeCategories.map((c) => (
+                  <option key={c.id} value={c.nome}>
+                    {c.nome}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs text-slate-400">
+              Status
+              <select
+                value={filtroStatus}
+                onChange={(e) => setFiltroStatus(e.target.value as StatusFilter)}
+                className={fieldClass}
+              >
+                <option value="ativos">Ativos</option>
+                <option value="inativos">Inativos</option>
+                <option value="todos">Todos</option>
+              </select>
+            </label>
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-slate-800">
+          {!filteredProducts.length && (
+            <p className="mb-3 text-center text-sm text-slate-500 md:hidden">
+              Nenhum produto neste filtro.
+            </p>
+          )}
+          <div className="grid grid-cols-1 gap-3 md:hidden">
+            {filteredProducts.map((p) => (
+              <article
+                key={p.id}
+                className="rounded-xl border border-slate-800 bg-slate-900 p-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-semibold">{p.nome}</p>
+                    <p className="text-xs text-slate-400">{p.categoria || 'Sem categoria'}</p>
+                  </div>
+                  <p className="text-lg font-bold text-amber-400">
+                    {formatBRL(catalogPrice(p))}
+                  </p>
+                </div>
+                <p className="mt-2 text-xs">
+                  <span
+                    className={`rounded px-2 py-0.5 ${
+                      p.ativo
+                        ? 'bg-emerald-500/20 text-emerald-400'
+                        : 'bg-red-500/20 text-red-400'
+                    }`}
+                  >
+                    {p.ativo ? 'Na venda' : 'Fora da venda'}
+                  </span>
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => openEdit(p)}>
+                    Editar
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => toggleProduct.mutate(p)}
+                  >
+                    {p.ativo ? 'Inativar' : 'Reativar'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => confirmDelete(p)}
+                  >
+                    Excluir
+                  </Button>
+                </div>
+              </article>
+            ))}
+          </div>
+
+          <div className="hidden overflow-hidden rounded-xl border border-slate-800 md:block">
             <table className="w-full text-sm">
               <thead className="bg-slate-800 text-slate-300">
                 <tr>
@@ -285,11 +482,11 @@ export function ProductsPage() {
                   <th className="p-3 text-left">Categoria</th>
                   <th className="p-3 text-right">Preço</th>
                   <th className="p-3 text-center">Status</th>
-                  <th className="p-3 text-center">Ação</th>
+                  <th className="p-3 text-right">Ações</th>
                 </tr>
               </thead>
               <tbody>
-                {products?.map((p) => (
+                {filteredProducts.map((p) => (
                   <tr key={p.id} className="border-t border-slate-800">
                     <td className="p-3">
                       {p.nome}
@@ -300,16 +497,16 @@ export function ProductsPage() {
                       )}
                     </td>
                     <td className="p-3 text-slate-400">{p.categoria}</td>
-                    <td className="p-3 text-right">
+                    <td className="p-3 text-right font-semibold">
                       {p.promocao && Number(p.preco_original) !== Number(p.preco) ? (
                         <>
                           <span className="mr-2 text-slate-500 line-through">
-                            R$ {Number(p.preco_original).toFixed(2)}
+                            {formatBRL(p.preco_original)}
                           </span>
-                          R$ {Number(p.preco).toFixed(2)}
+                          {formatBRL(p.preco)}
                         </>
                       ) : (
-                        <>R$ {Number(p.preco_original ?? p.preco).toFixed(2)}</>
+                        formatBRL(catalogPrice(p))
                       )}
                     </td>
                     <td className="p-3 text-center">
@@ -320,22 +517,43 @@ export function ProductsPage() {
                             : 'bg-red-500/20 text-red-400'
                         }`}
                       >
-                        {p.ativo ? 'Ativo' : 'Inativo'}
+                        {p.ativo ? 'Na venda' : 'Fora da venda'}
                       </span>
                     </td>
-                    <td className="p-3 text-center">
-                      <button
-                        type="button"
-                        onClick={() => toggleProduct.mutate(p)}
-                        className="text-xs text-amber-400 hover:text-amber-300"
-                      >
-                        {p.ativo ? 'Desativar' : 'Ativar'}
-                      </button>
+                    <td className="p-3">
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(p)}
+                          className="text-xs text-amber-400 hover:text-amber-300"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleProduct.mutate(p)}
+                          className="text-xs text-slate-300 hover:text-slate-100"
+                        >
+                          {p.ativo ? 'Inativar' : 'Reativar'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => confirmDelete(p)}
+                          className="text-xs text-red-400 hover:text-red-300"
+                        >
+                          Excluir
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            {!filteredProducts.length && (
+              <p className="p-6 text-center text-sm text-slate-500">
+                Nenhum produto neste filtro.
+              </p>
+            )}
           </div>
         </>
       )}
@@ -351,7 +569,7 @@ export function ProductsPage() {
                   placeholder="Ex.: Cervejas, Drinks, Porções"
                   value={novaCategoria}
                   onChange={(e) => setNovaCategoria(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                  className={fieldClass}
                 />
               </label>
               <button
@@ -408,7 +626,7 @@ export function ProductsPage() {
                   placeholder="Ex.: Cervejas em dobro"
                   value={promo.nome}
                   onChange={(e) => setPromo({ ...promo, nome: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                  className={fieldClass}
                 />
               </label>
               <label className="block text-xs text-slate-400">
@@ -418,7 +636,7 @@ export function ProductsPage() {
                   onChange={(e) =>
                     setPromo({ ...promo, tipo: e.target.value as Promotion['tipo'] })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                  className={fieldClass}
                 >
                   <option value="leve_pague">Leve X pague Y (dobro / 2x1)</option>
                   <option value="percentual">Desconto percentual</option>
@@ -436,7 +654,7 @@ export function ProductsPage() {
                       placeholder="2"
                       value={promo.leve_qtd}
                       onChange={(e) => setPromo({ ...promo, leve_qtd: e.target.value })}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                      className={fieldClass}
                     />
                   </label>
                   <label className="block text-xs text-slate-400">
@@ -447,7 +665,7 @@ export function ProductsPage() {
                       placeholder="1"
                       value={promo.pague_qtd}
                       onChange={(e) => setPromo({ ...promo, pague_qtd: e.target.value })}
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                      className={fieldClass}
                     />
                   </label>
                 </>
@@ -461,7 +679,7 @@ export function ProductsPage() {
                     placeholder={promo.tipo === 'percentual' ? '10' : '5,00'}
                     value={promo.valor}
                     onChange={(e) => setPromo({ ...promo, valor: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                    className={fieldClass}
                   />
                 </label>
               )}
@@ -472,7 +690,7 @@ export function ProductsPage() {
                   onChange={(e) =>
                     setPromo({ ...promo, escopo: e.target.value as Promotion['escopo'] })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                  className={fieldClass}
                 >
                   <option value="categoria">Uma categoria</option>
                   <option value="todos">Todos os produtos</option>
@@ -484,7 +702,7 @@ export function ProductsPage() {
                   <select
                     value={promo.categoria}
                     onChange={(e) => setPromo({ ...promo, categoria: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                    className={fieldClass}
                   >
                     {activeCategories.map((c) => (
                       <option key={c.id} value={c.nome}>
@@ -500,7 +718,7 @@ export function ProductsPage() {
                   type="time"
                   value={promo.hora_inicio}
                   onChange={(e) => setPromo({ ...promo, hora_inicio: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                  className={fieldClass}
                 />
               </label>
               <label className="block text-xs text-slate-400">
@@ -509,7 +727,7 @@ export function ProductsPage() {
                   type="time"
                   value={promo.hora_fim}
                   onChange={(e) => setPromo({ ...promo, hora_fim: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-100"
+                  className={fieldClass}
                 />
               </label>
             </div>
@@ -586,6 +804,61 @@ export function ProductsPage() {
             </table>
           </div>
         </>
+      )}
+
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-4 sm:items-center">
+          <form
+            className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              updateProduct.mutate();
+            }}
+          >
+            <h3 className="text-lg font-semibold">Editar produto</h3>
+            <label className="mt-4 block text-xs text-slate-400">
+              Nome
+              <input
+                value={editNome}
+                onChange={(e) => setEditNome(e.target.value)}
+                className={fieldClass}
+              />
+            </label>
+            <label className="mt-3 block text-xs text-slate-400">
+              Preço
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={editPreco}
+                onChange={(e) => setEditPreco(e.target.value)}
+                className={fieldClass}
+              />
+            </label>
+            <label className="mt-3 block text-xs text-slate-400">
+              Categoria
+              <select
+                value={editCategoria}
+                onChange={(e) => setEditCategoria(e.target.value)}
+                className={fieldClass}
+              >
+                {activeCategories.map((c) => (
+                  <option key={c.id} value={c.nome}>
+                    {c.nome}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              <Button type="button" variant="ghost" onClick={() => setEditing(null)}>
+                Cancelar
+              </Button>
+              <Button type="submit" loading={updateProduct.isPending}>
+                Salvar
+              </Button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

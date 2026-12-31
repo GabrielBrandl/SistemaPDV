@@ -25,6 +25,10 @@ class CloseCashDto {
   @IsNumber()
   @Min(0)
   contado: number;
+
+  @IsOptional()
+  @IsString()
+  motivo?: string;
 }
 
 class MovementDto {
@@ -59,6 +63,15 @@ export class CashController {
     return this.cashService.getOpen(tenantId, eventId, pdvId);
   }
 
+  @Get('last')
+  @RequirePermission('cash.open')
+  getLast(
+    @TenantId() tenantId: string,
+    @Query('event_id') eventId: string,
+  ) {
+    return this.cashService.getLastClosed(tenantId, eventId);
+  }
+
   @Post('open')
   @RequirePermission('cash.open')
   open(
@@ -82,7 +95,13 @@ export class CashController {
     @Param('id') id: string,
     @Body() dto: CloseCashDto,
   ) {
-    return this.cashService.close(tenantId, id, user.id, dto.contado);
+    return this.cashService.close(
+      tenantId,
+      id,
+      user.id,
+      dto.contado,
+      dto.motivo,
+    );
   }
 
   @Get(':id/movements')

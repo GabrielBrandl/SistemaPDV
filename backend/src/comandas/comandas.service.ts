@@ -430,6 +430,49 @@ export class ComandasService {
     return result;
   }
 
+  async updateItemQty(
+    tenantId: string,
+    comandaId: string,
+    itemId: string,
+    qtd: number,
+  ) {
+    const comanda = await this.comandasRepo.findOne({
+      where: { id: comandaId, tenantId },
+    });
+    if (!comanda) throw new NotFoundException('Comanda não encontrada');
+    if (comanda.status !== ComandaStatus.OPEN) {
+      throw new BadRequestException('Comanda não está aberta');
+    }
+
+    const item = await this.itemsRepo.findOne({
+      where: { id: itemId, comandaId },
+    });
+    if (!item) throw new NotFoundException('Item não encontrado');
+
+    const nextQty = Math.floor(Number(qtd));
+    if (!Number.isFinite(nextQty) || nextQty < 0) {
+      throw new BadRequestException('Quantidade inválida');
+    }
+    if (nextQty === 0) {
+      return this.removeItem(tenantId, comandaId, itemId);
+    }
+
+    const product = await this.productsRepo.findOne({
+      where: { id: item.produtoId, tenantId },
+    });
+    if (product) {
+      const quote = await this.promotions.quoteLine(tenantId, product, nextQty);
+      item.precoUnit = quote.precoUnit;
+      item.total = quote.total;
+    } else {
+      item.total = Number(item.precoUnit) * nextQty;
+    }
+    item.qtd = nextQty;
+    await this.itemsRepo.save(item);
+    await this.recalcTotals(comandaId);
+    return this.findOne(tenantId, comandaId);
+  }
+
   async removeItem(tenantId: string, comandaId: string, itemId: string) {
     const comanda = await this.comandasRepo.findOne({
       where: { id: comandaId, tenantId },

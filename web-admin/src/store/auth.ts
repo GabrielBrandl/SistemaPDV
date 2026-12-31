@@ -90,8 +90,12 @@ export const useAuthStore = create<AuthState>()(
         return normalizeRole(user?.role_normalized ?? user?.role);
       },
       hasPermission: (permission) => {
-        const user = get().user;
-        return can(user?.role_normalized ?? user?.role, permission);
+        const { user, impersonateTenantId } = get();
+        return can(
+          user?.role_normalized ?? user?.role,
+          permission,
+          !!impersonateTenantId,
+        );
       },
       getHomePath: () => {
         const user = get().user;

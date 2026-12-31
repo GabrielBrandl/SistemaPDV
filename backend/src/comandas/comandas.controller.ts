@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  Patch,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -11,6 +12,7 @@ import { ComandasService } from './comandas.service';
 import {
   AddComandaItemsDto,
   CloseComandaDto,
+  UpdateComandaItemDto,
   NfcTapDto,
   OpenQrDto,
   OpenWalkInDto,
@@ -86,6 +88,17 @@ export class ComandasController {
     @Body() dto: AddComandaItemsDto,
   ) {
     return this.comandasService.addItems(tenantId, id, dto);
+  }
+
+  @Patch(':id/items/:itemId')
+  @RequirePermission('pos.sell')
+  updateItem(
+    @TenantId() tenantId: string,
+    @Param('id') id: string,
+    @Param('itemId') itemId: string,
+    @Body() dto: UpdateComandaItemDto,
+  ) {
+    return this.comandasService.updateItemQty(tenantId, id, itemId, dto.qtd);
   }
 
   @Delete(':id/items/:itemId')

@@ -34,6 +34,12 @@ class ComandaItemInput {
   observacao?: string;
 }
 
+export class UpdateComandaItemDto {
+  @IsNumber()
+  @Min(0)
+  qtd: number;
+}
+
 export class NfcTapDto {
   @IsString()
   uid_nfc: string;

@@ -1,6 +1,11 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { Product, ProductCategory } from '../database/entities';
+import {
+  ComandaItem,
+  OrderItem,
+  Product,
+  ProductCategory,
+} from '../database/entities';
 import { ProductsService } from './products.service';
 import { ProductsController } from './products.controller';
 import { CategoriesService } from './categories.service';
@@ -9,7 +14,12 @@ import { PromotionsModule } from '../promotions/promotions.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Product, ProductCategory]),
+    TypeOrmModule.forFeature([
+      Product,
+      ProductCategory,
+      ComandaItem,
+      OrderItem,
+    ]),
     PromotionsModule,
   ],
   providers: [ProductsService, CategoriesService],

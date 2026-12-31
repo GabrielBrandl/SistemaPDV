@@ -7,9 +7,9 @@ import {
   CreditCard,
   LayoutDashboard,
   Nfc,
+  Minus,
   Plus,
   QrCode,
-  Trash2,
   X,
 } from 'lucide-react';
 import api from '../services/api';
@@ -76,6 +76,7 @@ export function PosPage() {
   const eventId = useAuthStore((s) => s.eventId);
   const setEventId = useAuthStore((s) => s.setEventId);
   const user = useAuthStore((s) => s.user);
+  const impersonateTenantId = useAuthStore((s) => s.impersonateTenantId);
   const [uid, setUid] = useState('');
   const [cpf, setCpf] = useState('');
   const [visitQr, setVisitQr] = useState<string | null>(null);
@@ -94,6 +95,11 @@ export function PosPage() {
   const [payOpen, setPayOpen] = useState(false);
   const [intent, setIntent] = useState<PaymentIntent | null>(null);
   const [copied, setCopied] = useState(false);
+  const [undoItem, setUndoItem] = useState<{
+    produto_id: string;
+    qtd: number;
+    nome: string;
+  } | null>(null);
 
   useEffect(() => {
     const comandaId = searchParams.get('comanda');
@@ -280,9 +286,43 @@ export function PosPage() {
   });
 
   const removeItemMutation = useMutation({
-    mutationFn: async (itemId: string) =>
-      (await api.delete(`/comandas/${comanda!.id}/items/${itemId}`)).data,
-    onSuccess: (data) => setComanda(data),
+    mutationFn: async (item: Comanda['itens'][number]) =>
+      (await api.delete(`/comandas/${comanda!.id}/items/${item.id}`)).data,
+    onSuccess: (data, item) => {
+      setComanda(data);
+      setUndoItem({
+        produto_id: item.produto_id,
+        qtd: item.qtd,
+        nome: item.nome,
+      });
+      setMessage(`${item.nome} retirado da comanda`);
+    },
+  });
+
+  const qtyMutation = useMutation({
+    mutationFn: async ({ itemId, qtd }: { itemId: string; qtd: number }) =>
+      (await api.patch(`/comandas/${comanda!.id}/items/${itemId}`, { qtd })).data,
+    onSuccess: (data) => {
+      setComanda(data);
+      setUndoItem(null);
+    },
+    onError: (err: { response?: { data?: { message?: string } } }) => {
+      setError(err.response?.data?.message || 'Não foi possível alterar a quantidade');
+    },
+  });
+
+  const undoMutation = useMutation({
+    mutationFn: async () =>
+      (
+        await api.post(`/comandas/${comanda!.id}/items`, {
+          itens: [{ produto_id: undoItem!.produto_id, qtd: undoItem!.qtd }],
+        })
+      ).data,
+    onSuccess: (data) => {
+      setComanda(data);
+      setUndoItem(null);
+      setMessage('Item devolvido à comanda');
+    },
   });
 
   const payIntentMutation = useMutation({
@@ -394,6 +434,7 @@ export function PosPage() {
     setVisitQr(null);
     setPayOpen(false);
     setIntent(null);
+    setUndoItem(null);
     setMessage('NFC, CPF, QR Code ou venda avulsa');
     setError('');
   }
@@ -423,7 +464,11 @@ export function PosPage() {
   return (
     <div className="flex h-dvh flex-col bg-slate-950 text-slate-100">
       <header className="flex shrink-0 items-center gap-2 border-b border-slate-800 bg-slate-950 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-        {can(user?.role_normalized ?? user?.role, 'reports.view') && (
+        {can(
+          user?.role_normalized ?? user?.role,
+          'reports.view',
+          !!impersonateTenantId,
+        ) && (
           <Link
             to="/"
             className="rounded-xl border border-slate-800 bg-slate-900 p-2.5 text-slate-300"
@@ -641,29 +686,69 @@ export function PosPage() {
             {comanda?.itens.map((item) => (
               <div
                 key={item.id}
-                className="flex items-center justify-between rounded-xl bg-slate-800 px-3 py-2.5"
+                className="rounded-xl bg-slate-800 px-3 py-2.5"
               >
-                <div className="min-w-0">
-                  <p className="truncate font-medium">
-                    {item.qtd}x {item.nome}
-                  </p>
-                  <p className="text-xs text-slate-400">R$ {Number(item.preco_unit).toFixed(2)}</p>
-                </div>
-                <div className="ml-2 flex items-center gap-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{item.nome}</p>
+                    <p className="text-xs text-slate-400">
+                      R$ {Number(item.preco_unit).toFixed(2)} cada
+                    </p>
+                  </div>
                   <span className="font-semibold">R$ {Number(item.total).toFixed(2)}</span>
-                  {canAddItems && (
+                </div>
+                {canAddItems && (
+                  <div className="mt-2 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={qtyMutation.isPending || removeItemMutation.isPending}
+                        onClick={() => {
+                          if (item.qtd <= 1) {
+                            removeItemMutation.mutate(item);
+                            return;
+                          }
+                          qtyMutation.mutate({ itemId: item.id, qtd: item.qtd - 1 });
+                        }}
+                        className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-700 text-slate-100"
+                        aria-label={`Tirar 1 ${item.nome}`}
+                      >
+                        <Minus size={16} />
+                      </button>
+                      <span className="min-w-8 text-center text-base font-bold tabular-nums">
+                        {item.qtd}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={addItemMutation.isPending}
+                        onClick={() => addItemMutation.mutate(item.produto_id)}
+                        className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-500 text-slate-900"
+                        aria-label={`Adicionar 1 ${item.nome}`}
+                      >
+                        <Plus size={16} />
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => removeItemMutation.mutate(item.id)}
-                      className="p-2 text-red-400"
-                      aria-label="Remover"
+                      disabled={removeItemMutation.isPending}
+                      onClick={() => removeItemMutation.mutate(item)}
+                      className="text-xs font-semibold text-red-400"
                     >
-                      <Trash2 size={16} />
+                      Retirar
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             ))}
+            {undoItem && comanda?.status === 'open' && (
+              <button
+                type="button"
+                onClick={() => undoMutation.mutate()}
+                className="w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-300"
+              >
+                Desfazer retirada de {undoItem.nome}
+              </button>
+            )}
           </div>
 
           <div className="border-t border-slate-800 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">

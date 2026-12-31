@@ -22,13 +22,17 @@ export function ProtectedRoute({
 }) {
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
+  const impersonateTenantId = useAuthStore((s) => s.impersonateTenantId);
   const location = useLocation();
 
   if (!token || !user) return <Navigate to="/login" replace />;
 
   const roleKey = user.role_normalized ?? user.role;
   const role = normalizeRole(roleKey);
-  const home = user.home_path ?? homePathForRole(roleKey);
+  const impersonating = role === 'platform_admin' && !!impersonateTenantId;
+  const home = impersonating
+    ? '/app'
+    : (user.home_path ?? homePathForRole(roleKey));
   const pathname = location.pathname;
 
   // Operador de saída só acessa a tela de saída
@@ -39,8 +43,12 @@ export function ProtectedRoute({
   // Terminais /t/* e operador de saída usam tela cheia, sem menu
   const withShell = !(bare || pathname.startsWith('/t/') || role === 'exit');
 
-  if (permission && !can(roleKey, permission)) {
-    if (role && RESTRICTED_ROLES.includes(role) && home !== pathname) {
+  if (permission && !can(roleKey, permission, impersonating)) {
+    if (
+      role &&
+      (RESTRICTED_ROLES.includes(role) || impersonating) &&
+      home !== pathname
+    ) {
       return <Navigate to={home} replace />;
     }
     return withShell ? (

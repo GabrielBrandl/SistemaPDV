@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Product } from '../database/entities';
+import { ComandaItem, OrderItem, Product } from '../database/entities';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { CategoriesService } from './categories.service';
@@ -15,6 +15,10 @@ import { PromotionsService } from '../promotions/promotions.service';
 export class ProductsService {
   constructor(
     @InjectRepository(Product) private readonly productsRepo: Repository<Product>,
+    @InjectRepository(ComandaItem)
+    private readonly comandaItemsRepo: Repository<ComandaItem>,
+    @InjectRepository(OrderItem)
+    private readonly orderItemsRepo: Repository<OrderItem>,
     private readonly categories: CategoriesService,
     private readonly promotions: PromotionsService,
   ) {}
@@ -24,7 +28,15 @@ export class ProductsService {
       where: eventId ? { tenantId, eventId } : { tenantId },
       order: { categoria: 'ASC', nome: 'ASC' },
     });
-    return this.promotions.decorateProducts(tenantId, products);
+    const decorated = await this.promotions.decorateProducts(tenantId, products);
+    const soldIds = await this.soldProductIds(
+      tenantId,
+      products.map((p) => p.id),
+    );
+    return decorated.map((product) => ({
+      ...product,
+      pode_excluir: !soldIds.has(product.id),
+    }));
   }
 
   async findOne(tenantId: string, id: string) {
@@ -100,7 +112,48 @@ export class ProductsService {
 
   async remove(tenantId: string, id: string) {
     const product = await this.findOne(tenantId, id);
-    product.ativo = false;
-    return this.productsRepo.save(product);
+    const sold = await this.soldProductIds(tenantId, [id]);
+    if (sold.has(id)) {
+      throw new BadRequestException(
+        'Este produto já foi vendido. Inative para tirar da venda e manter o histórico.',
+      );
+    }
+    await this.productsRepo.remove(product);
+    return { ...product, excluido: true };
+  }
+
+  private async soldProductIds(tenantId: string, productIds: string[]) {
+    const sold = new Set<string>();
+    if (!productIds.length) return sold;
+
+    const comandaHits = await this.comandaItemsRepo
+      .createQueryBuilder('item')
+      .innerJoin('item.comanda', 'comanda')
+      .select('item.produto_id', 'produtoId')
+      .where('comanda.tenant_id = :tenantId', { tenantId })
+      .andWhere('item.produto_id IN (:...productIds)', { productIds })
+      .groupBy('item.produto_id')
+      .getRawMany<{ produtoId: string }>();
+
+    const orderHits = await this.orderItemsRepo
+      .createQueryBuilder('item')
+      .innerJoin('item.order', 'ord')
+      .select('item.produto_id', 'produtoId')
+      .where('ord.tenant_id = :tenantId', { tenantId })
+      .andWhere('item.produto_id IN (:...productIds)', { productIds })
+      .groupBy('item.produto_id')
+      .getRawMany<{ produtoId: string }>();
+
+    const takeId = (row: { produtoId?: string; produtoid?: string }) =>
+      row.produtoId || row.produtoid;
+    for (const row of comandaHits) {
+      const id = takeId(row);
+      if (id) sold.add(id);
+    }
+    for (const row of orderHits) {
+      const id = takeId(row);
+      if (id) sold.add(id);
+    }
+    return sold;
   }
 }
