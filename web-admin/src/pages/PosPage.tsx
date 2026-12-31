@@ -15,6 +15,8 @@ import {
 import api from '../services/api';
 import { useAuthStore } from '../store/auth';
 import { can } from '../shared/permissions';
+import { hasCamera, hasWebNfc, isPhoneSaleClient } from '../shared/device';
+import { QrScanner } from '../components/QrScanner';
 
 type Product = {
   id: string;
@@ -81,6 +83,10 @@ export function PosPage() {
   const [cpf, setCpf] = useState('');
   const [visitQr, setVisitQr] = useState<string | null>(null);
   const [nfcListening, setNfcListening] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const phoneSale = isPhoneSaleClient();
+  const nfcAvailable = hasWebNfc();
+  const cameraAvailable = hasCamera();
   const [cartao, setCartao] = useState<{
     uid: string;
     nome: string | null;
@@ -480,19 +486,21 @@ export function PosPage() {
         <div className="min-w-0 flex-1">
           <p className="truncate text-base font-bold text-amber-400">PDV Cashless</p>
           <p className="truncate text-[11px] uppercase tracking-wide text-slate-500">
-            Terminal {terminalLabel} · NFC, CPF, QR ou avulsa
+            Terminal {terminalLabel} · {phoneSale ? 'CPF, QR ou NFC' : 'NFC, CPF, QR ou avulsa'}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setNfcListening((v) => !v)}
-          className={`inline-flex min-h-12 items-center gap-2 rounded-xl px-4 text-sm font-bold ${
-            nfcListening ? 'bg-emerald-500 text-slate-900' : 'bg-slate-800 text-slate-200'
-          }`}
-        >
-          <Nfc size={18} />
-          {nfcListening ? 'NFC' : 'NFC'}
-        </button>
+        {nfcAvailable && (
+          <button
+            type="button"
+            onClick={() => setNfcListening((v) => !v)}
+            className={`inline-flex min-h-12 items-center gap-2 rounded-xl px-4 text-sm font-bold ${
+              nfcListening ? 'bg-emerald-500 text-slate-900' : 'bg-slate-800 text-slate-200'
+            }`}
+          >
+            <Nfc size={18} />
+            NFC
+          </button>
+        )}
       </header>
 
       {(message || error) && (
@@ -539,28 +547,34 @@ export function PosPage() {
             >
               {cpfMutation.isPending ? '...' : 'CPF'}
             </button>
+            {!phoneSale && (
+              <button
+                type="button"
+                onClick={() => {
+                  const walkInOpen =
+                    comanda &&
+                    comanda.modalidade === 'avulsa' &&
+                    (comanda.status === 'open' || comanda.status === 'pending_payment');
+                  if (walkInOpen) {
+                    setMessage(`Venda avulsa #${comanda.numero} em andamento`);
+                    setError('');
+                    return;
+                  }
+                  walkInMutation.mutate();
+                }}
+                disabled={walkInMutation.isPending}
+                className="min-h-14 rounded-2xl bg-teal-600 px-4 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {walkInMutation.isPending ? '...' : 'Avulsa'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
-                const walkInOpen =
-                  comanda &&
-                  comanda.modalidade === 'avulsa' &&
-                  (comanda.status === 'open' || comanda.status === 'pending_payment');
-                if (walkInOpen) {
-                  setMessage(`Venda avulsa #${comanda.numero} em andamento`);
-                  setError('');
+                if (cameraAvailable) {
+                  setScanOpen(true);
                   return;
                 }
-                walkInMutation.mutate();
-              }}
-              disabled={walkInMutation.isPending}
-              className="min-h-14 rounded-2xl bg-teal-600 px-4 text-sm font-bold text-white disabled:opacity-50"
-            >
-              {walkInMutation.isPending ? '...' : 'Avulsa'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
                 if (!uid.trim()) {
                   setError('Digite ou cole o QR Code');
                   return;
@@ -655,7 +669,9 @@ export function PosPage() {
           </div>
           {!comanda && (
             <p className="mt-2 text-center text-sm text-slate-500">
-              NFC, CPF, QR Code da entrada ou Avulsa
+              {phoneSale
+                ? 'No celular: CPF, QR ou NFC. Venda avulsa fica na maquininha, que imprime a ficha.'
+                : 'NFC, CPF, QR Code da entrada ou Avulsa'}
             </p>
           )}
         </section>
@@ -914,6 +930,15 @@ export function PosPage() {
           </div>
         </div>
       )}
+      <QrScanner
+        open={scanOpen}
+        onClose={() => setScanOpen(false)}
+        onDetect={(value) => {
+          setScanOpen(false);
+          setUid(value);
+          qrMutation.mutate(value);
+        }}
+      />
     </div>
   );
 }

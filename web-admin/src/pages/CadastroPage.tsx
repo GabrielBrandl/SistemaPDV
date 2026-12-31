@@ -4,6 +4,8 @@ import { Link } from 'react-router-dom';
 import { CheckCircle2, CreditCard, Nfc, QrCode, Search, UserPlus, Watch } from 'lucide-react';
 import api from '../services/api';
 import { useAuthStore } from '../store/auth';
+import { hasCamera } from '../shared/device';
+import { QrScanner } from '../components/QrScanner';
 
 type IdentMethod = 'cpf' | 'cartao' | 'nfc' | 'pulseira' | 'qrcode';
 
@@ -81,6 +83,8 @@ export function CadastroPage() {
   const [result, setResult] = useState<BindResult | null>(null);
   const [error, setError] = useState('');
   const [nfcOn, setNfcOn] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const cameraAvailable = hasCamera();
 
   const activeBind = method === 'cpf' ? bindMethod : method;
 
@@ -388,10 +392,15 @@ export function CadastroPage() {
                       )}
                     </button>
                   )}
-                  {method === 'qrcode' && (
-                    <span className="inline-flex items-center rounded-xl bg-slate-800 px-3">
+                  {method === 'qrcode' && cameraAvailable && (
+                    <button
+                      type="button"
+                      onClick={() => setScanOpen(true)}
+                      className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-3 font-semibold text-white"
+                    >
                       <QrCode size={18} />
-                    </span>
+                      Ler
+                    </button>
                   )}
                 </div>
                 <button
@@ -570,6 +579,15 @@ export function CadastroPage() {
           )}
         </div>
       )}
+      <QrScanner
+        open={scanOpen}
+        onClose={() => setScanOpen(false)}
+        onDetect={(value) => {
+          setScanOpen(false);
+          setQr(value);
+          setLookup(null);
+        }}
+      />
     </div>
   );
 }
