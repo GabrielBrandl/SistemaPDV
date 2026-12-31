@@ -130,6 +130,7 @@ export const NAV_BY_PERMISSION: { to: string; label: string; permission: Permiss
   { to: '/platform/leads', label: 'Leads', permission: 'platform.manage' },
   { to: '/tenants', label: 'Empresas', permission: 'platform.manage' },
   { to: '/precos', label: 'Planos', permission: 'platform.manage' },
+  { to: '/platform/conta', label: 'Conta', permission: 'platform.manage' },
   { to: '/equipe', label: 'Equipe', permission: 'team.manage' },
   { to: '/billing', label: 'Assinatura', permission: 'billing.view' },
   { to: '/admin', label: 'Controle Admin', permission: 'tenant.manage' },

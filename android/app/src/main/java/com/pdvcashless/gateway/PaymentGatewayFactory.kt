@@ -18,6 +18,7 @@ object PaymentGatewayFactory {
             BuildConfig.HAS_PLUGPAG -> PagBankGateway(appContext)
             BuildConfig.HAS_CIELO -> CieloGateway()
             BuildConfig.HAS_MERCADOPAGO -> MercadoPagoGateway()
+            BuildConfig.HAS_GETNET -> GetnetGateway()
             else -> DemoGateway()
         }
         gateway = g

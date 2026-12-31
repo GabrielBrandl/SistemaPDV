@@ -13,6 +13,7 @@ import com.pdvcashless.api.CreateCardPaymentRequest
 import com.pdvcashless.api.CreatePixPaymentRequest
 import com.pdvcashless.databinding.ActivityPayBinding
 import com.pdvcashless.gateway.CieloGateway
+import com.pdvcashless.gateway.GetnetGateway
 import com.pdvcashless.gateway.MercadoPagoGateway
 import com.pdvcashless.gateway.PaymentGatewayFactory
 import com.pdvcashless.gateway.PaymentKeepAliveService
@@ -76,6 +77,15 @@ class PayActivity : AppCompatActivity() {
         }
     }
 
+    @Deprecated("Getnet devolve o pagamento em onActivityResult")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val gateway = PaymentGatewayFactory.get()
+        if (gateway is GetnetGateway) {
+            gateway.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
     private fun pay(type: PaymentType, forma: String) {
         setBusy(true)
         binding.txtPayStatus.text = "Iniciando ${type.name} no terminal..."
@@ -106,7 +116,7 @@ class PayActivity : AppCompatActivity() {
                     PaymentGatewayFactory.get().doPayment(
                         amountCents = cents,
                         type = type,
-                        userReference = intentDto.id.take(10),
+                        userReference = intentDto.id,
                     )
                 } catch (e: Exception) {
                     SoftPosSession.clear()

@@ -23,6 +23,7 @@ class LoginActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         binding.inputApi.setText(SessionStore.apiBaseUrl)
+        binding.btnFaleConosco.setOnClickListener { SupportContacts.show(this) }
 
         binding.btnLogin.setOnClickListener {
             val api = binding.inputApi.text.toString().trim()
@@ -50,7 +51,7 @@ class LoginActivity : AppCompatActivity() {
                     if (!BuildConfig.DEMO_PAYMENT) {
                         // Cielo: valida Client ID/Token do BuildConfig mesmo sem campo preenchido.
                         // PagBank/MP: usa código digitado quando informado.
-                        if (BuildConfig.HAS_CIELO || activation.isNotBlank()) {
+                        if (BuildConfig.HAS_CIELO || BuildConfig.HAS_GETNET || activation.isNotBlank()) {
                             val act = PaymentGatewayFactory.get().activate(activation)
                             if (!act.success) {
                                 showError(act.message ?: "Falha ao ativar o terminal")

@@ -31,7 +31,7 @@ export function ExitGatePage() {
   const user = useAuthStore((s) => s.user);
   const role = normalizeRole(user?.role_normalized ?? user?.role);
   const queryClient = useQueryClient();
-  const [uid, setUid] = useState('04A3B2112233');
+  const [uid, setUid] = useState('');
   const [check, setCheck] = useState<ExitCheck | null>(null);
   const [nfcOn, setNfcOn] = useState(false);
   const [forceNote, setForceNote] = useState('');
@@ -131,7 +131,9 @@ export function ExitGatePage() {
       <header className="border-b border-slate-800 px-4 py-3 flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-amber-400">Controle de Saída</h1>
-          <p className="text-xs text-slate-400">{user?.name} · verifique pagamento antes de liberar</p>
+          <p className="text-xs text-slate-400">
+            {user?.name} · baixa por NFC, CPF ou QR Code · venda avulsa não passa aqui
+          </p>
         </div>
         <div className="flex gap-2">
           {(role === 'tenant_admin' || role === 'platform_admin') && (
@@ -168,7 +170,9 @@ export function ExitGatePage() {
       <main className="max-w-5xl mx-auto p-4 grid grid-cols-1 lg:grid-cols-5 gap-4">
         <section className="lg:col-span-3 space-y-4">
           <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <label className="text-sm text-slate-400">Aproxime ou digite o UID do cartão</label>
+            <label className="text-sm text-slate-400">
+              Aproxime o NFC, leia o QR da visita ou digite o CPF
+            </label>
             <div className="flex gap-2 mt-2">
               <input
                 value={uid}
@@ -275,7 +279,7 @@ export function ExitGatePage() {
                   disabled={releaseMutation.isPending}
                   className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-bold py-4 text-lg"
                 >
-                  Liberar saída e recolher cartão
+                  Liberar saída / dar baixa na visita
                 </button>
               )}
 

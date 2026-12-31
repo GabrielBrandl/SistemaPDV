@@ -1,4 +1,13 @@
-import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import {
+  IsEmail,
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+  MinLength,
+} from 'class-validator';
 import { TenantPlan, TenantStatus } from '../../database/entities';
 
 export class ChangePlanDto {
@@ -82,4 +91,48 @@ export class CreateInvoiceDto {
   @IsOptional()
   @IsString()
   descricao?: string;
+}
+
+export class UpdatePlatformCredentialsDto {
+  @IsString()
+  current_password: string;
+
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(8)
+  new_password?: string;
+}
+
+export class UpdateCompanyUserCredentialsDto {
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  password?: string;
+}
+
+export class DeleteCompanyDto {
+  @IsString()
+  confirmacao: string;
+}
+
+export class DeactivateCompanyDto {
+  @IsOptional()
+  @IsString()
+  notas?: string;
 }

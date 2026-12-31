@@ -71,7 +71,7 @@ Checklist consolidado: `DEPLOY_UPDATE.md`.
 ## 4. Gerar o APK Cielo (arquivo da loja)
 
 **Package ID (cadastrar na Cielo Store):** `br.com.pyrou.pdvcashless.cielo`  
-**Arquivo a enviar:** `apks/PDV-Cielo.apk` (ou `app-cielo-release.apk`)
+**Arquivo a enviar:** `apks/cielo/PDV-Cielo.apk` (ou `app-cielo-release.apk`)
 
 1. Android Studio → pasta `android/`  
 2. **Build Variants** → `cieloRelease`  
@@ -103,7 +103,7 @@ export CIELO_ACCESS_TOKEN="seu_access_token"
 APK gerado:
 
 `android/app/build/outputs/apk/cielo/release/app-cielo-release.apk`  
-→ copiado para `apks/PDV-Cielo.apk`
+→ copiado para `apks/cielo/PDV-Cielo.apk`
 
 ---
 

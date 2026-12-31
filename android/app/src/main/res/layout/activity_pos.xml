@@ -10,7 +10,7 @@
         android:id="@+id/txtHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Cartão, pulseira, QR ou avulso"
+        android:text="CPF, cartão NFC, QR ou avulso"
         android:textColor="@color/amber"
         android:textSize="20sp"
         android:textStyle="bold" />
@@ -19,7 +19,7 @@
         android:id="@+id/txtComanda"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Aguardando cartão, pulseira, QR ou venda avulsa"
+        android:text="Consulte o CPF ou identifique pulseira, QR, NFC ou avulso"
         android:textColor="@color/muted"
         android:textSize="15sp"
         android:layout_marginBottom="6dp" />
@@ -28,7 +28,7 @@
         android:id="@+id/inputUid"
         android:layout_width="match_parent"
         android:layout_height="52dp"
-        android:hint="UID NFC ou código QR"
+        android:hint="UID NFC, QR da visita ou CPF"
         android:textColor="@color/text"
         android:textColorHint="@color/muted"
         android:background="@color/surface"
@@ -86,7 +86,7 @@
             android:layout_height="56dp"
             android:layout_marginStart="6dp"
             android:layout_weight="1"
-            android:text="Cadastrar"
+            android:text="CPF / Cliente"
             android:backgroundTint="@color/indigo"
             android:textColor="@android:color/white" />
     </LinearLayout>
@@ -136,6 +136,18 @@
             android:textColor="@color/text"
             android:textSize="18sp" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/txtFaleConosco"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center"
+        android:padding="8dp"
+        android:text="@string/btn_fale_conosco"
+        android:textColor="@color/amber"
+        android:textSize="16sp"
+        android:textStyle="bold" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btnReleaseCard"

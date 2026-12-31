@@ -30,6 +30,7 @@ import { CadastroPage } from './pages/CadastroPage';
 import { PhonePayPage } from './pages/PhonePayPage';
 import { LandingPage } from './pages/LandingPage';
 import { LeadsPage } from './pages/LeadsPage';
+import { PlatformAccountPage } from './pages/PlatformAccountPage';
 import { PrivacidadePage, TermosPage } from './pages/LegalPages';
 
 const queryClient = new QueryClient();
@@ -96,6 +97,7 @@ export function App() {
               element={<CompanyDetailPage />}
             />
             <Route path="/platform/leads" element={<LeadsPage />} />
+            <Route path="/platform/conta" element={<PlatformAccountPage />} />
             <Route path="/tenants" element={<TenantsPage />} />
           </Route>
           <Route element={<ProtectedRoute permission="team.manage" />}>

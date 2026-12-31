@@ -10,6 +10,7 @@ App nativo (WebView **não** entra nas lojas PagBank / Cielo Smart / Point).
 | `pagbank` | Moderninha / SmartPOS PagBank | PlugPag | `com.pdvcashless` |
 | `cielo` | Cielo Smart (LIO / DX) | Deep Link `lio://payment` | **`br.com.pyrou.pdvcashless.cielo`** |
 | `mercadopago` | Mercado Pago Point Smart | Point API + intent nativo | `com.pdvcashless.mp` |
+| `getnet` | Getnet Get Smart (NFC) | Deep Link `getnet://pagamento/v3/payment` | **`br.com.pyrou.sistemapdv.getnet`** |
 
 ## Abrir no Android Studio
 
@@ -26,7 +27,7 @@ cp keystore.properties.example keystore.properties
 ./scripts/build-cielo-release.sh
 ```
 
-APK de upload: `../apks/PDV-Cielo.apk`
+APK de upload: `../apks/cielo/PDV-Cielo.apk`
 
 ## Build manual
 
@@ -34,6 +35,7 @@ APK de upload: `../apks/PDV-Cielo.apk`
 ./gradlew :app:assembleCieloRelease
 ./gradlew :app:assembleMercadopagoRelease
 ./gradlew :app:assemblePagbankRelease
+./gradlew :app:assembleGetnetRelease
 ./gradlew :app:assembleDemoDebug
 ```
 
@@ -51,3 +53,4 @@ APK de upload: `../apks/PDV-Cielo.apk`
 - `docs/INSTALACAO_MAQUININHA_CIELO.md`
 - `docs/INSTALACAO_MAQUININHA_MERCADOPAGO.md`
 - `docs/INSTALACAO_MAQUININHA_PAGBANK.md`
+- `docs/INSTALACAO_MAQUININHA_GETNET.md`

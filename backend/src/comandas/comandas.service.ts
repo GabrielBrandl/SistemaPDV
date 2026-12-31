@@ -31,6 +31,7 @@ import {
   OpenWalkInDto,
   PayComandaDto,
 } from './dto/comanda.dto';
+import { isVirtualVisitUid, qrPayload } from '../common/visit-media';
 
 @Injectable()
 export class ComandasService {
@@ -55,18 +56,29 @@ export class ComandasService {
     return (last?.numero ?? 0) + 1;
   }
 
+  private modalidadeOf(comanda: Comanda): 'avulsa' | 'cpf' | 'qr' | 'pulseira' {
+    if (!comanda.cardId && !comanda.customerId) return 'avulsa';
+    if (isVirtualVisitUid(comanda.card?.uidNfc)) return 'cpf';
+    if (comanda.cardId) return 'pulseira';
+    return 'cpf';
+  }
+
   private serialize(comanda: Comanda) {
     const totalPago = Number(comanda.totalPago);
     const total = Number(comanda.total);
+    const modalidade = this.modalidadeOf(comanda);
+    const token = comanda.cardToken ?? comanda.card?.sessionToken ?? null;
     return {
       id: comanda.id,
       numero: comanda.numero,
       status: comanda.status,
       card_id: comanda.cardId,
       card_uid: comanda.card?.uidNfc ?? null,
-      card_token: comanda.cardToken ?? comanda.card?.sessionToken ?? null,
+      card_token: token,
+      qr_code: token ? qrPayload(token) : null,
       customer_id: comanda.customerId ?? comanda.card?.customerId ?? null,
-      modalidade: comanda.cardId ? 'pulseira' : comanda.customerId ? 'cpf' : 'avulsa',
+      modalidade,
+      exige_saida: modalidade !== 'avulsa',
       cliente_nome:
         comanda.card?.clienteNome ??
         comanda.customer?.nome ??
@@ -583,9 +595,11 @@ export class ComandasService {
       return {
         ...already,
         liberado_para_nova_comanda: true,
-        mensagem: comanda.cardId
-          ? 'Comanda já estava quitada. Cartão liberado para nova comanda.'
-          : 'Venda avulsa já estava paga.',
+        mensagem: !comanda.cardId
+          ? 'Venda avulsa já estava paga.'
+          : isVirtualVisitUid(comanda.card?.uidNfc)
+            ? 'Comanda já estava quitada. Encerre a visita na saída.'
+            : 'Comanda já estava quitada. Cartão liberado para nova comanda.',
       };
     }
 
@@ -701,9 +715,11 @@ export class ComandasService {
       liberado_para_nova_comanda: result.status === 'paid',
       mensagem:
         result.status === 'paid'
-          ? comanda.cardId
-            ? 'Comanda paga. Cartão liberado para nova comanda.'
-            : 'Venda avulsa paga.'
+          ? !comanda.cardId
+            ? 'Venda avulsa paga.'
+            : isVirtualVisitUid(comanda.card?.uidNfc)
+              ? 'Comanda paga. Encerre a visita na saída com CPF ou QR Code.'
+              : 'Comanda paga. Cartão liberado para nova comanda.'
           : `Pagamento parcial registrado. Restante: R$ ${result.restante.toFixed(2)}`,
     };
   }

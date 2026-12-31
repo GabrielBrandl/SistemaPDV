@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -14,7 +15,11 @@ import {
   ChangePlanDto,
   ChangeStatusDto,
   CreateInvoiceDto,
+  DeactivateCompanyDto,
+  DeleteCompanyDto,
   UpdateCompanyDto,
+  UpdateCompanyUserCredentialsDto,
+  UpdatePlatformCredentialsDto,
 } from './dto/platform.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { Roles, RolesGuard } from '../common/guards/roles.guard';
@@ -35,6 +40,23 @@ export class PlatformController {
   @Roles('super_admin')
   overview() {
     return this.platformService.overview();
+  }
+
+  @Get('me')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  me(@CurrentUser() user: AuthUser) {
+    return this.platformService.currentPlatformUser(user.id);
+  }
+
+  @Patch('credentials')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  updateCredentials(
+    @Body() dto: UpdatePlatformCredentialsDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.platformService.updatePlatformCredentials(user.id, dto);
   }
 
   @Get('companies')
@@ -96,6 +118,52 @@ export class PlatformController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.platformService.setStatus(id, dto.status, user.id, dto.notas);
+  }
+
+  @Post('companies/:id/deactivate')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  deactivate(
+    @Param('id') id: string,
+    @Body() dto: DeactivateCompanyDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.platformService.deactivateCompany(id, user.id, dto.notas);
+  }
+
+  @Post('companies/:id/activate')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  activate(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.platformService.activateCompany(id, user.id);
+  }
+
+  @Patch('companies/:id/users/:userId/credentials')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  updateCompanyUserCredentials(
+    @Param('id') id: string,
+    @Param('userId') userId: string,
+    @Body() dto: UpdateCompanyUserCredentialsDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.platformService.updateCompanyUserCredentials(
+      id,
+      userId,
+      dto,
+      user.id,
+    );
+  }
+
+  @Delete('companies/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  remove(
+    @Param('id') id: string,
+    @Body() dto: DeleteCompanyDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.platformService.deleteCompany(id, dto.confirmacao, user.id);
   }
 
   @Post('companies/:id/invoices')

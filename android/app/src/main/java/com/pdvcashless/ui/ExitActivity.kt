@@ -10,12 +10,13 @@ import com.pdvcashless.api.ApiClient
 import com.pdvcashless.api.ExitCheckRequest
 import com.pdvcashless.api.ExitReleaseRequest
 import com.pdvcashless.databinding.ActivityExitBinding
-import com.pdvcashless.nfc.NfcHelper
+import com.pdvcashless.nfc.NfcSession
+import com.pdvcashless.nfc.NfcSessions
 import kotlinx.coroutines.launch
 
 class ExitActivity : AppCompatActivity() {
     private lateinit var binding: ActivityExitBinding
-    private var nfc: NfcHelper? = null
+    private var nfc: NfcSession? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,7 +26,7 @@ class ExitActivity : AppCompatActivity() {
         binding.btnCheck.setOnClickListener { check(binding.inputUid.text.toString()) }
         binding.btnRelease.setOnClickListener { release(binding.inputUid.text.toString()) }
 
-        nfc = NfcHelper(this) { uid ->
+        nfc = NfcSessions.create(this) { uid ->
             binding.inputUid.setText(uid)
             check(uid)
         }

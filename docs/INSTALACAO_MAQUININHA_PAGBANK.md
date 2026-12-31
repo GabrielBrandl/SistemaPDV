@@ -131,6 +131,10 @@ Arquivo gerado:
 
 `android/app/build/outputs/apk/pagbank/release/app-pagbank-release.apk`
 
+Copie para a pasta da empresa:
+
+`apks/pagbank/PDV-PagBank.apk`
+
 ---
 
 ## 5. Instalar na maquininha PagBank
