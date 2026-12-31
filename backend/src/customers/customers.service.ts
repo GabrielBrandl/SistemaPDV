@@ -16,9 +16,11 @@ import {
 } from '../database/entities';
 import { CardsService } from '../cards/cards.service';
 import { ComandasService } from '../comandas/comandas.service';
+import { EventsService } from '../events/events.service';
 import { SupabaseCustomersService } from './supabase-customers.service';
 import {
   CheckinCustomerDto,
+  LookupMidiaDto,
   RegisterCustomerDto,
 } from './dto/customer.dto';
 
@@ -34,6 +36,7 @@ export class CustomersService {
     private readonly eventsRepo: Repository<Event>,
     private readonly cardsService: CardsService,
     private readonly comandasService: ComandasService,
+    private readonly eventsService: EventsService,
     private readonly supabase: SupabaseCustomersService,
   ) {}
 
@@ -133,6 +136,77 @@ export class CustomersService {
     };
   }
 
+  async lookupByMidia(tenantId: string, dto: LookupMidiaDto) {
+    const uid = await this.resolveUid(tenantId, dto.uid_nfc, dto.qr_code);
+    if (!uid) {
+      throw new BadRequestException('Informe o cartão, a pulseira, o NFC ou o QR Code');
+    }
+
+    let card: Card | null = null;
+    try {
+      card = await this.cardsService.findByUid(tenantId, uid);
+    } catch {
+      card = null;
+    }
+
+    if (!card?.customerId) {
+      return {
+        encontrado: false,
+        uid,
+        cartao: card
+          ? { uid: card.uidNfc, status: card.status, customer_id: card.customerId }
+          : null,
+      };
+    }
+
+    const customer = await this.customersRepo.findOne({
+      where: { id: card.customerId, tenantId },
+    });
+    if (!customer) {
+      return { encontrado: false, uid };
+    }
+
+    return {
+      encontrado: true,
+      cpf: customer.cpf,
+      uid,
+      cliente: this.serializeCustomer(customer),
+      cartao: {
+        uid: card.uidNfc,
+        status: card.status,
+        customer_id: customer.id,
+      },
+    };
+  }
+
+  private async resolveUid(
+    tenantId: string,
+    uidNfc?: string,
+    qrCode?: string,
+  ): Promise<string | null> {
+    const qr = qrCode?.trim();
+    if (qr) {
+      const token = qr.toUpperCase().startsWith('PDVQR:') ? qr.slice(6).trim() : qr;
+      if (qr.toUpperCase().startsWith('PDVQR:')) {
+        try {
+          const byToken = await this.cardsService.findBySessionToken(tenantId, token);
+          return byToken.uidNfc;
+        } catch {
+          throw new BadRequestException('QR Code não encontrado ou visita encerrada');
+        }
+      }
+      try {
+        const byToken = await this.cardsService.findBySessionToken(tenantId, token);
+        return byToken.uidNfc;
+      } catch {
+        return qr.replace(/:/g, '').toUpperCase();
+      }
+    }
+
+    const uid = uidNfc?.trim();
+    return uid ? uid.replace(/:/g, '').toUpperCase() : null;
+  }
+
   async register(
     tenantId: string,
     dto: RegisterCustomerDto,
@@ -161,7 +235,7 @@ export class CustomersService {
 
     if (customer) {
       throw new BadRequestException(
-        'CPF já cadastrado. Use o check-in com o CPF e o cartão.',
+        'CPF já cadastrado. Use o check-in com o CPF, o cartão, a pulseira ou o QR Code.',
       );
     }
 
@@ -183,14 +257,19 @@ export class CustomersService {
       await this.customersRepo.save(customer);
     }
 
-    return this.bindCardAndOpen(
-      tenantId,
-      customer,
-      dto.uid_nfc,
-      dto.event_id,
-      operadorId,
-      'cadastro',
-    );
+    const uid = await this.resolveUid(tenantId, dto.uid_nfc, dto.qr_code);
+    if (uid) {
+      return this.bindCardAndOpen(
+        tenantId,
+        customer,
+        uid,
+        dto.event_id,
+        operadorId,
+        'cadastro',
+      );
+    }
+
+    return this.openCpfOnly(tenantId, customer, dto.event_id, operadorId, 'cadastro');
   }
 
   async checkin(
@@ -198,30 +277,86 @@ export class CustomersService {
     dto: CheckinCustomerDto,
     operadorId?: string,
   ) {
-    const lookup = await this.lookupByCpf(tenantId, dto.cpf);
-    if (!lookup.encontrado || !lookup.cliente) {
-      throw new NotFoundException(
-        'Cliente não encontrado. Faça o cadastro completo.',
+    const uid = await this.resolveUid(tenantId, dto.uid_nfc, dto.qr_code);
+    let customer: Customer | null = null;
+
+    if (dto.cpf) {
+      const lookup = await this.lookupByCpf(tenantId, dto.cpf);
+      if (!lookup.encontrado || !lookup.cliente) {
+        throw new NotFoundException(
+          'Cliente não encontrado. Faça o cadastro completo.',
+        );
+      }
+      customer = await this.customersRepo.findOne({
+        where: { id: lookup.cliente.id },
+      });
+    } else if (uid) {
+      try {
+        const card = await this.cardsService.findByUid(tenantId, uid);
+        if (card.customerId) {
+          customer = await this.customersRepo.findOne({
+            where: { id: card.customerId, tenantId },
+          });
+        }
+      } catch {
+        customer = null;
+      }
+      if (!customer) {
+        throw new NotFoundException(
+          'Cartão, pulseira ou QR sem cliente. Informe o CPF para cadastrar.',
+        );
+      }
+    } else {
+      throw new BadRequestException(
+        'Informe o CPF, o cartão, a pulseira, o NFC ou o QR Code',
       );
     }
 
-    const customer = await this.customersRepo.findOne({
-      where: { id: lookup.cliente.id },
-    });
     if (!customer) throw new NotFoundException('Cliente não encontrado');
 
     customer.ultimoVisitaEm = new Date();
     await this.customersRepo.save(customer);
     await this.supabase.upsertCustomer(customer);
 
-    return this.bindCardAndOpen(
+    if (uid) {
+      return this.bindCardAndOpen(
+        tenantId,
+        customer,
+        uid,
+        dto.event_id,
+        operadorId,
+        'checkin',
+      );
+    }
+
+    return this.openCpfOnly(tenantId, customer, dto.event_id, operadorId, 'checkin');
+  }
+
+  private async openCpfOnly(
+    tenantId: string,
+    customer: Customer,
+    eventId: string | undefined,
+    operadorId: string | undefined,
+    origem: 'cadastro' | 'checkin',
+  ) {
+    const comanda = await this.comandasService.openForCustomer(
       tenantId,
       customer,
-      dto.uid_nfc,
-      dto.event_id,
+      eventId,
       operadorId,
-      'checkin',
     );
+
+    return {
+      origem,
+      mensagem:
+        origem === 'cadastro'
+          ? 'Cliente cadastrado e comanda aberta pelo CPF'
+          : 'Cliente reconhecido e comanda aberta pelo CPF',
+      cliente: this.serializeCustomer(customer),
+      cartao: null,
+      comanda,
+      supabase_sync: this.supabase.enabled,
+    };
   }
 
   private async bindCardAndOpen(
@@ -242,17 +377,17 @@ export class CustomersService {
       card = null;
     }
 
+    const resolvedEventId =
+      eventId ||
+      card?.eventId ||
+      (await this.eventsService.ensureDefaultEvent(tenantId)).id;
+
     if (!card) {
-      if (!eventId) {
-        throw new BadRequestException(
-          'Informe event_id para configurar um cartão novo',
-        );
-      }
       card = await this.cardsRepo.save(
         this.cardsRepo.create({
           tenantId,
           uidNfc: uid,
-          eventId,
+          eventId: resolvedEventId,
           clienteNome: customer.nome,
           customerId: customer.id,
           sessionToken: token,
@@ -285,7 +420,7 @@ export class CustomersService {
       card.clienteNome = customer.nome;
       card.sessionToken = token;
       card.status = CardStatus.ACTIVE;
-      if (eventId) card.eventId = eventId;
+      card.eventId = resolvedEventId;
       // Sem o saldo: salvar o cartão inteiro regravaria um valor antigo
       await this.cardsRepo.update(card.id, {
         customerId: card.customerId,
@@ -299,7 +434,7 @@ export class CustomersService {
     // Abre ou retoma comanda via fluxo NFC (já existente)
     const tap = await this.comandasService.nfcTap(
       tenantId,
-      { uid_nfc: card.uidNfc, event_id: eventId || card.eventId },
+      { uid_nfc: card.uidNfc, event_id: resolvedEventId },
       operadorId,
     );
 
@@ -322,6 +457,7 @@ export class CustomersService {
         uid: card.uidNfc,
         status: card.status,
         session_token: token,
+        qr_code: `PDVQR:${token}`,
         customer_id: customer.id,
       },
       comanda,

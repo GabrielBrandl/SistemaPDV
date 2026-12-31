@@ -47,6 +47,21 @@ export class NfcTapDto {
   pdv_id?: string;
 }
 
+export class OpenWalkInDto {
+  @IsOptional()
+  @IsUUID()
+  event_id?: string;
+}
+
+export class OpenQrDto {
+  @IsString()
+  codigo: string;
+
+  @IsOptional()
+  @IsUUID()
+  event_id?: string;
+}
+
 export class CloseComandaDto {
   @IsOptional()
   @IsNumber()

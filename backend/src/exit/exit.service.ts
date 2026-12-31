@@ -238,6 +238,7 @@ export class ExitService {
       if (restante <= 0.009 && (c.items?.length ?? 0) === 0) continue;
 
       const uid = c.card?.uidNfc || c.cardId;
+      if (!uid) continue;
       const current = byCard.get(uid) || {
         card_uid: uid,
         cliente_nome: c.card?.clienteNome ?? null,

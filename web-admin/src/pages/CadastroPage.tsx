@@ -1,9 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Nfc, Search, UserPlus } from 'lucide-react';
+import { CheckCircle2, CreditCard, Nfc, QrCode, Search, UserPlus, Watch } from 'lucide-react';
 import api from '../services/api';
 import { useAuthStore } from '../store/auth';
+
+type IdentMethod = 'cpf' | 'cartao' | 'nfc' | 'pulseira' | 'qrcode';
+
+const METHODS: { id: IdentMethod; label: string; hint: string }[] = [
+  { id: 'cpf', label: 'CPF', hint: 'Cadastrar ou abrir só com o CPF' },
+  { id: 'cartao', label: 'Cartão', hint: 'Digite o UID do cartão' },
+  { id: 'nfc', label: 'NFC', hint: 'Aproxime o cartão ou a pulseira' },
+  { id: 'pulseira', label: 'Pulseira', hint: 'Digite o UID da pulseira' },
+  { id: 'qrcode', label: 'QR Code', hint: 'Cole ou leia o QR da visita' },
+];
 
 function onlyDigits(v: string) {
   return v.replace(/\D/g, '');
@@ -28,6 +38,7 @@ function formatPhone(v: string) {
 type LookupResult = {
   encontrado: boolean;
   cpf: string;
+  uid?: string;
   cliente?: {
     id: string;
     nome: string;
@@ -40,22 +51,34 @@ type BindResult = {
   origem: string;
   mensagem: string;
   cliente: { nome: string; cpf: string; telefone: string };
-  cartao: { uid: string; session_token: string };
+  cartao: { uid: string; session_token: string; qr_code?: string | null } | null;
   comanda: { id: string; numero: number };
 };
 
+function midiaPayload(method: IdentMethod, uid: string, qr: string) {
+  if (method === 'qrcode') return { qr_code: qr.trim() };
+  if (method === 'cpf') return {};
+  return { uid_nfc: uid.trim() };
+}
+
 export function CadastroPage() {
   const eventId = useAuthStore((s) => s.eventId);
+  const queryClient = useQueryClient();
+  const [method, setMethod] = useState<IdentMethod>('cpf');
+  const [bindMethod, setBindMethod] = useState<IdentMethod>('cpf');
   const [cpf, setCpf] = useState('');
   const [nome, setNome] = useState('');
   const [telefone, setTelefone] = useState('');
   const [uid, setUid] = useState('');
+  const [qr, setQr] = useState('');
   const [lookup, setLookup] = useState<LookupResult | null>(null);
   const [result, setResult] = useState<BindResult | null>(null);
   const [error, setError] = useState('');
   const [nfcOn, setNfcOn] = useState(false);
 
-  const lookupMutation = useMutation({
+  const activeBind = method === 'cpf' ? bindMethod : method;
+
+  const lookupCpfMutation = useMutation({
     mutationFn: async () =>
       (
         await api.post('/customers/lookup', {
@@ -79,6 +102,27 @@ export function CadastroPage() {
     },
   });
 
+  const lookupMidiaMutation = useMutation({
+    mutationFn: async () =>
+      (
+        await api.post('/customers/lookup-midia', midiaPayload(method, uid, qr))
+      ).data as LookupResult,
+    onSuccess: (data) => {
+      setLookup(data);
+      setResult(null);
+      setError('');
+      if (data.uid) setUid(data.uid);
+      if (data.encontrado && data.cliente) {
+        setCpf(formatCpf(data.cliente.cpf));
+        setNome(data.cliente.nome);
+        setTelefone(formatPhone(data.cliente.telefone));
+      }
+    },
+    onError: (err: { response?: { data?: { message?: string } } }) => {
+      setError(err.response?.data?.message || 'Falha ao buscar cartão, pulseira ou QR');
+    },
+  });
+
   const registerMutation = useMutation({
     mutationFn: async () =>
       (
@@ -86,13 +130,15 @@ export function CadastroPage() {
           nome: nome.trim(),
           cpf: onlyDigits(cpf),
           telefone: onlyDigits(telefone),
-          uid_nfc: uid.trim(),
+          ...midiaPayload(activeBind, uid, qr),
           event_id: eventId || undefined,
+          lgpd_consent: true,
         })
       ).data as BindResult,
     onSuccess: (data) => {
       setResult(data);
       setError('');
+      void queryClient.invalidateQueries({ queryKey: ['customers'] });
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
       setError(err.response?.data?.message || 'Falha no cadastro');
@@ -103,14 +149,15 @@ export function CadastroPage() {
     mutationFn: async () =>
       (
         await api.post('/customers/checkin', {
-          cpf: onlyDigits(cpf),
-          uid_nfc: uid.trim(),
+          cpf: onlyDigits(cpf) || undefined,
+          ...midiaPayload(activeBind, uid, qr),
           event_id: eventId || undefined,
         })
       ).data as BindResult,
     onSuccess: (data) => {
       setResult(data);
       setError('');
+      void queryClient.invalidateQueries({ queryKey: ['customers'] });
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
       setError(err.response?.data?.message || 'Falha no check-in');
@@ -119,6 +166,8 @@ export function CadastroPage() {
 
   const onNfcSerial = useCallback((serial: string) => {
     setUid(serial);
+    setMethod((current) => (current === 'qrcode' ? 'nfc' : current));
+    setBindMethod((current) => (current === 'cpf' || current === 'qrcode' ? 'nfc' : current));
   }, []);
 
   useEffect(() => {
@@ -148,21 +197,50 @@ export function CadastroPage() {
   }, [nfcOn, onNfcSerial]);
 
   function reset() {
+    setMethod('cpf');
+    setBindMethod('cpf');
     setCpf('');
     setNome('');
     setTelefone('');
     setUid('');
+    setQr('');
     setLookup(null);
     setResult(null);
     setError('');
+    setNfcOn(false);
+  }
+
+  function changeMethod(next: IdentMethod) {
+    setMethod(next);
+    setBindMethod(next === 'cpf' ? 'cpf' : next);
+    setLookup(null);
+    setError('');
+    setNfcOn(next === 'nfc');
   }
 
   const cpfOk = onlyDigits(cpf).length === 11;
   const isReturning = lookup?.encontrado === true;
+  const midiaOk =
+    activeBind === 'cpf' ||
+    (activeBind === 'qrcode' ? qr.trim().length >= 4 : uid.trim().length >= 4);
+  const lookupReady =
+    method === 'cpf'
+      ? cpfOk
+      : method === 'qrcode'
+        ? qr.trim().length >= 4
+        : uid.trim().length >= 4;
   const canSubmit =
     cpfOk &&
-    uid.trim().length >= 4 &&
+    midiaOk &&
+    lookup !== null &&
     (isReturning || (nome.trim().length >= 2 && onlyDigits(telefone).length >= 8));
+
+  const mediaLabel =
+    method === 'pulseira' || bindMethod === 'pulseira'
+      ? 'Pulseira (UID)'
+      : method === 'nfc' || bindMethod === 'nfc'
+        ? 'NFC (UID)'
+        : 'Cartão (UID)';
 
   return (
     <div className="max-w-xl mx-auto">
@@ -170,7 +248,7 @@ export function CadastroPage() {
         <div>
           <h2 className="text-2xl font-bold">Cadastro / Check-in</h2>
           <p className="text-slate-400 text-sm mt-1">
-            Nome, CPF e telefone · cartão NFC vira o token da comanda
+            Identifique o cliente por cartão, NFC, pulseira, QR Code ou CPF
           </p>
         </div>
         <Link to="/pos" className="text-sm text-amber-400 hover:text-amber-300">
@@ -196,18 +274,26 @@ export function CadastroPage() {
             <p>
               <span className="text-slate-400">CPF:</span> {formatCpf(result.cliente.cpf)}
             </p>
-            <p>
-              <span className="text-slate-400">Cartão:</span>{' '}
-              <span className="font-mono">{result.cartao.uid}</span>
-            </p>
-            <p className="break-all">
-              <span className="text-slate-400">Token:</span>{' '}
-              <span className="font-mono text-xs">{result.cartao.session_token}</span>
-            </p>
+            {result.cartao ? (
+              <>
+                <p>
+                  <span className="text-slate-400">Cartão:</span>{' '}
+                  <span className="font-mono">{result.cartao.uid}</span>
+                </p>
+                <p className="break-all">
+                  <span className="text-slate-400">Token:</span>{' '}
+                  <span className="font-mono text-xs">{result.cartao.session_token}</span>
+                </p>
+              </>
+            ) : (
+              <p>
+                <span className="text-slate-400">Identificação:</span> só CPF
+              </p>
+            )}
           </div>
           <div className="flex gap-2">
             <Link
-              to="/pos"
+              to={`/pos?comanda=${result.comanda.id}`}
               className="flex-1 text-center rounded-xl bg-amber-500 text-slate-900 font-bold py-3"
             >
               Lançar pedidos no PDV
@@ -224,28 +310,124 @@ export function CadastroPage() {
         <div className="space-y-4">
           <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
             <div>
-              <label className="text-xs text-slate-400">CPF</label>
-              <div className="flex gap-2 mt-1">
-                <input
-                  value={cpf}
-                  onChange={(e) => {
-                    setCpf(formatCpf(e.target.value));
-                    setLookup(null);
-                  }}
-                  onKeyDown={(e) => e.key === 'Enter' && cpfOk && lookupMutation.mutate()}
-                  placeholder="000.000.000-00"
-                  className="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-lg"
-                />
-                <button
-                  onClick={() => lookupMutation.mutate()}
-                  disabled={!cpfOk || lookupMutation.isPending}
-                  className="rounded-xl bg-amber-500 text-slate-900 px-4 font-bold disabled:opacity-40 inline-flex items-center gap-2"
-                >
-                  <Search size={18} />
-                  Buscar
-                </button>
+              <p className="text-xs text-slate-400 mb-2">Como identificar</p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {METHODS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={item.hint}
+                    onClick={() => changeMethod(item.id)}
+                    className={`rounded-xl px-2 py-3 text-sm font-semibold ${
+                      method === item.id
+                        ? 'bg-amber-500 text-slate-900'
+                        : 'bg-slate-800 text-slate-200'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
               </div>
             </div>
+
+            {method !== 'cpf' && (
+              <div>
+                <label className="text-xs text-slate-400" htmlFor="cadastro-midia">
+                  {method === 'qrcode' ? 'QR Code' : mediaLabel}
+                </label>
+                <div className="flex gap-2 mt-1">
+                  <input
+                    id="cadastro-midia"
+                    value={method === 'qrcode' ? qr : uid}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      if (method === 'qrcode') setQr(value);
+                      else setUid(value.toUpperCase());
+                      setLookup(null);
+                    }}
+                    onKeyDown={(e) =>
+                      e.key === 'Enter' && lookupReady && lookupMidiaMutation.mutate()
+                    }
+                    placeholder={
+                      method === 'qrcode'
+                        ? 'PDVQR:... ou UID impresso'
+                        : 'Aproxime ou digite o UID'
+                    }
+                    className="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 font-mono"
+                  />
+                  {method !== 'qrcode' && (
+                    <button
+                      type="button"
+                      onClick={() => setNfcOn((v) => !v)}
+                      className={`rounded-xl px-3 ${
+                        nfcOn ? 'bg-emerald-500 text-slate-900' : 'bg-slate-800'
+                      }`}
+                      aria-label="Ler NFC"
+                    >
+                      {method === 'pulseira' ? (
+                        <Watch size={18} />
+                      ) : method === 'cartao' ? (
+                        <CreditCard size={18} />
+                      ) : (
+                        <Nfc size={18} />
+                      )}
+                    </button>
+                  )}
+                  {method === 'qrcode' && (
+                    <span className="inline-flex items-center rounded-xl bg-slate-800 px-3">
+                      <QrCode size={18} />
+                    </span>
+                  )}
+                </div>
+                <button
+                  onClick={() => lookupMidiaMutation.mutate()}
+                  disabled={!lookupReady || lookupMidiaMutation.isPending}
+                  className="mt-3 w-full rounded-xl bg-amber-500 text-slate-900 px-4 py-3 font-bold disabled:opacity-40 inline-flex items-center justify-center gap-2"
+                >
+                  <Search size={18} />
+                  Buscar{' '}
+                  {method === 'qrcode'
+                    ? 'QR Code'
+                    : method === 'pulseira'
+                      ? 'pulseira'
+                      : method === 'nfc'
+                        ? 'NFC'
+                        : 'cartão'}
+                </button>
+              </div>
+            )}
+
+            {(method === 'cpf' || lookup) && (
+              <div>
+                <label className="text-xs text-slate-400" htmlFor="cadastro-cpf">CPF</label>
+                <div className="flex gap-2 mt-1">
+                  <input
+                    id="cadastro-cpf"
+                    value={cpf}
+                    onChange={(e) => {
+                      setCpf(formatCpf(e.target.value));
+                      if (method === 'cpf') setLookup(null);
+                    }}
+                    onKeyDown={(e) =>
+                      e.key === 'Enter' && cpfOk && lookupCpfMutation.mutate()
+                    }
+                    placeholder="000.000.000-00"
+                    className="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-lg"
+                    disabled={method !== 'cpf' && isReturning}
+                  />
+                  {method === 'cpf' && (
+                    <button
+                      onClick={() => lookupCpfMutation.mutate()}
+                      disabled={!cpfOk || lookupCpfMutation.isPending}
+                      className="rounded-xl bg-amber-500 text-slate-900 px-4 font-bold disabled:opacity-40 inline-flex items-center gap-2"
+                    >
+                      <Search size={18} />
+                      Buscar
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {lookup && (
               <div
@@ -256,16 +438,19 @@ export function CadastroPage() {
                 }`}
               >
                 {lookup.encontrado
-                  ? `Cliente encontrado: ${lookup.cliente?.nome}. Aproxime o cartão para check-in.`
-                  : 'CPF novo — preencha nome, telefone e aproxime o cartão.'}
+                  ? `Cliente encontrado: ${lookup.cliente?.nome}. Confirme para abrir a comanda.`
+                  : method === 'cpf'
+                    ? 'CPF novo — preencha nome e telefone. Cartão, pulseira ou QR são opcionais.'
+                    : 'Mídia sem cliente. Informe o CPF, nome e telefone para cadastrar.'}
               </div>
             )}
 
             {lookup && (
               <>
                 <div>
-                  <label className="text-xs text-slate-400">Nome</label>
+                  <label className="text-xs text-slate-400" htmlFor="cadastro-nome">Nome</label>
                   <input
+                    id="cadastro-nome"
                     value={nome}
                     onChange={(e) => setNome(e.target.value)}
                     disabled={isReturning}
@@ -274,8 +459,9 @@ export function CadastroPage() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-slate-400">Telefone</label>
+                  <label className="text-xs text-slate-400" htmlFor="cadastro-telefone">Telefone</label>
                   <input
+                    id="cadastro-telefone"
                     value={telefone}
                     onChange={(e) => setTelefone(formatPhone(e.target.value))}
                     disabled={isReturning}
@@ -283,29 +469,73 @@ export function CadastroPage() {
                     placeholder="(00) 00000-0000"
                   />
                 </div>
-                <div>
-                  <label className="text-xs text-slate-400">Cartão NFC (UID)</label>
-                  <div className="flex gap-2 mt-1">
-                    <input
-                      value={uid}
-                      onChange={(e) => setUid(e.target.value.toUpperCase())}
-                      className="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 font-mono"
-                      placeholder="Aproxime ou digite o UID"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setNfcOn((v) => !v)}
-                      className={`rounded-xl px-3 ${
-                        nfcOn ? 'bg-emerald-500 text-slate-900' : 'bg-slate-800'
-                      }`}
-                    >
-                      <Nfc size={18} />
-                    </button>
+
+                {method === 'cpf' && (
+                  <div>
+                    <label className="text-xs text-slate-400">
+                      Vincular cartão, pulseira ou QR (opcional)
+                    </label>
+                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                      {(
+                        [
+                          ['cpf', 'Só CPF'],
+                          ['cartao', 'Cartão'],
+                          ['nfc', 'NFC'],
+                          ['pulseira', 'Pulseira'],
+                          ['qrcode', 'QR Code'],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => {
+                            setBindMethod(id);
+                            setNfcOn(id === 'nfc');
+                          }}
+                          className={`rounded-xl px-2 py-2 text-sm font-semibold ${
+                            bindMethod === id
+                              ? 'bg-amber-500 text-slate-900'
+                              : 'bg-slate-800 text-slate-200'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {bindMethod !== 'cpf' && bindMethod !== 'qrcode' && (
+                      <div className="flex gap-2 mt-2">
+                        <input
+                          id="cadastro-bind-uid"
+                          aria-label="UID do cartão, NFC ou pulseira"
+                          value={uid}
+                          onChange={(e) => setUid(e.target.value.toUpperCase())}
+                          className="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 font-mono"
+                          placeholder="Aproxime ou digite o UID"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setNfcOn((v) => !v)}
+                          className={`rounded-xl px-3 ${
+                            nfcOn ? 'bg-emerald-500 text-slate-900' : 'bg-slate-800'
+                          }`}
+                          aria-label="Ler NFC"
+                        >
+                          <Nfc size={18} />
+                        </button>
+                      </div>
+                    )}
+                    {bindMethod === 'qrcode' && (
+                      <input
+                        id="cadastro-bind-qr"
+                        aria-label="QR Code da visita"
+                        value={qr}
+                        onChange={(e) => setQr(e.target.value)}
+                        className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 font-mono"
+                        placeholder="PDVQR:... ou UID impresso"
+                      />
+                    )}
                   </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Demo: 04A3B2112233
-                  </p>
-                </div>
+                )}
 
                 <button
                   onClick={() =>
@@ -321,7 +551,9 @@ export function CadastroPage() {
                   <UserPlus size={20} />
                   {isReturning
                     ? 'Check-in e abrir comanda'
-                    : 'Cadastrar, vincular cartão e abrir'}
+                    : activeBind === 'cpf'
+                      ? 'Cadastrar e abrir comanda'
+                      : 'Cadastrar, vincular e abrir'}
                 </button>
               </>
             )}

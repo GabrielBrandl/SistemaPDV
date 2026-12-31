@@ -11,6 +11,7 @@ import { ComandasController } from './comandas.controller';
 import { CardsModule } from '../cards/cards.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { PromotionsModule } from '../promotions/promotions.module';
+import { EventsModule } from '../events/events.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { PromotionsModule } from '../promotions/promotions.module';
     forwardRef(() => CardsModule),
     IntegrationsModule,
     PromotionsModule,
+    EventsModule,
   ],
   providers: [ComandasService],
   controllers: [ComandasController],

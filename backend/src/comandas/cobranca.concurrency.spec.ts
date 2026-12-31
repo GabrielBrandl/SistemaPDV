@@ -98,6 +98,7 @@ descreve('Cobrança dupla', () => {
         ds.getRepository(Promotion),
         ds.getRepository(Product),
       ),
+      { findOne: () => Promise.resolve({ id: eventId }) } as never,
     );
     orders = new OrdersService(
       ds.getRepository(Order),
@@ -332,4 +333,30 @@ descreve('Cobrança dupla', () => {
       await ds.getRepository(Promotion).delete(promo.id);
     }
   }, 20_000);
+
+  it('cobra venda avulsa uma vez só e nunca no saldo de outro cartão', async () => {
+    const { card } = await cenario();
+    const antes = await ds.getRepository(Card).sum('saldo');
+    const { comanda } = await comandas.openWalkIn(tenantId, {
+      event_id: eventId,
+    });
+    await comandas.addItems(tenantId, comanda.id, {
+      itens: [{ produto_id: produtoId, qtd: 1 }],
+    });
+
+    await expect(pagar(comanda.id, [SALDO_PULSEIRA, 30])).rejects.toThrow(
+      'não tem pulseira',
+    );
+    expect(await saldoDe(card.id)).toBe(100);
+    expect(await ds.getRepository(Card).sum('saldo')).toBe(antes);
+
+    const r = await Promise.allSettled(
+      Array.from({ length: 5 }, () => pagar(comanda.id, [DINHEIRO, 30])),
+    );
+    expect(sucessos(r)).toBe(1);
+    const c = await comandas.findOne(tenantId, comanda.id);
+    expect(c.status).toBe(ComandaStatus.PAID);
+    expect(c.total_pago).toBe(30);
+    expect(c.pagamentos).toHaveLength(1);
+  });
 });

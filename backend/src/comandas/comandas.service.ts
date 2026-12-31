@@ -20,10 +20,13 @@ import {
 import { CardsService } from '../cards/cards.service';
 import { IntegrationsService } from '../integrations/integrations.service';
 import { PromotionsService } from '../promotions/promotions.service';
+import { EventsService } from '../events/events.service';
 import {
   AddComandaItemsDto,
   CloseComandaDto,
   NfcTapDto,
+  OpenQrDto,
+  OpenWalkInDto,
   PayComandaDto,
 } from './dto/comanda.dto';
 
@@ -38,6 +41,7 @@ export class ComandasService {
     private readonly cardsService: CardsService,
     private readonly integrations: IntegrationsService,
     private readonly promotions: PromotionsService,
+    private readonly eventsService: EventsService,
   ) {}
 
   /**
@@ -77,12 +81,17 @@ export class ComandasService {
       numero: comanda.numero,
       status: comanda.status,
       card_id: comanda.cardId,
-      card_uid: comanda.card?.uidNfc,
+      card_uid: comanda.card?.uidNfc ?? null,
       card_token: comanda.cardToken ?? comanda.card?.sessionToken ?? null,
       customer_id: comanda.customerId ?? comanda.card?.customerId ?? null,
-      cliente_nome: comanda.card?.clienteNome,
-      cliente_cpf: comanda.card?.customer?.cpf ?? null,
-      cliente_telefone: comanda.card?.customer?.telefone ?? null,
+      modalidade: comanda.cardId ? 'pulseira' : comanda.customerId ? 'cpf' : 'avulsa',
+      cliente_nome:
+        comanda.card?.clienteNome ??
+        comanda.customer?.nome ??
+        (comanda.cardId ? null : comanda.customerId ? null : 'Venda avulsa'),
+      cliente_cpf: comanda.card?.customer?.cpf ?? comanda.customer?.cpf ?? null,
+      cliente_telefone:
+        comanda.card?.customer?.telefone ?? comanda.customer?.telefone ?? null,
       event_id: comanda.eventId,
       subtotal: Number(comanda.subtotal),
       desconto: Number(comanda.desconto),
@@ -118,7 +127,12 @@ export class ComandasService {
   async findOne(tenantId: string, id: string) {
     const comanda = await this.comandasRepo.findOne({
       where: { id, tenantId },
-      relations: { items: true, payments: true, card: { customer: true } },
+      relations: {
+        items: true,
+        payments: true,
+        card: { customer: true },
+        customer: true,
+      },
     });
     if (!comanda) throw new NotFoundException('Comanda não encontrada');
     if (comanda.items) {
@@ -135,7 +149,7 @@ export class ComandasService {
         tenantId,
         status: In([ComandaStatus.OPEN, ComandaStatus.PENDING_PAYMENT]),
       },
-      relations: { items: true, payments: true, card: true },
+      relations: { items: true, payments: true, card: true, customer: true },
       order: { atualizadoEm: 'DESC' },
     });
     return list.map((c) => this.serialize(c));
@@ -189,6 +203,133 @@ export class ComandasService {
       },
       comanda: serialized,
       formas_pagamento: Object.values(PaymentMethod),
+    };
+  }
+
+  /** Abre a comanda pelo QR da visita (token) ou pelo UID impresso no cartão. */
+  async openByQr(tenantId: string, dto: OpenQrDto, operadorId?: string) {
+    const raw = dto.codigo.trim();
+    if (!raw) {
+      throw new BadRequestException('Informe o QR Code');
+    }
+
+    const token = raw.toUpperCase().startsWith('PDVQR:')
+      ? raw.slice(6).trim()
+      : raw;
+
+    let uid: string | null = null;
+    try {
+      const byToken = await this.cardsService.findBySessionToken(tenantId, token);
+      uid = byToken.uidNfc;
+    } catch {
+      uid = null;
+    }
+
+    if (!uid) {
+      const card = await this.cardsService.findByUid(tenantId, raw);
+      uid = card.uidNfc;
+    }
+
+    const tap = await this.nfcTap(
+      tenantId,
+      { uid_nfc: uid, event_id: dto.event_id },
+      operadorId,
+    );
+    return { ...tap, acao: tap.acao === 'comanda_aberta' ? 'venda_qr_aberta' : tap.acao };
+  }
+
+  /** Comanda identificada só pelo CPF/cadastro, sem cartão. */
+  async openForCustomer(
+    tenantId: string,
+    customer: { id: string; nome: string },
+    eventId: string | undefined,
+    operadorId?: string,
+  ) {
+    const event = eventId
+      ? await this.eventsService.findOne(tenantId, eventId)
+      : await this.eventsService.ensureDefaultEvent(tenantId);
+
+    const open = await this.comandasRepo.findOne({
+      where: {
+        tenantId,
+        customerId: customer.id,
+        status: In([ComandaStatus.OPEN, ComandaStatus.PENDING_PAYMENT]),
+      },
+      order: { atualizadoEm: 'DESC' },
+    });
+    if (open && !open.cardId) {
+      return this.findOne(tenantId, open.id);
+    }
+
+    const numero = await this.nextNumero(tenantId);
+    const saved = await this.comandasRepo.save(
+      this.comandasRepo.create({
+        tenantId,
+        cardId: null,
+        customerId: customer.id,
+        cardToken: null,
+        eventId: event.id,
+        numero,
+        status: ComandaStatus.OPEN,
+        subtotal: 0,
+        desconto: 0,
+        total: 0,
+        totalPago: 0,
+        abertaPor: operadorId ?? null,
+      }),
+    );
+
+    await this.integrations.emitEvent(tenantId, 'comanda.opened', {
+      comanda_id: saved.id,
+      customer_id: customer.id,
+      modalidade: 'cpf',
+      numero: saved.numero,
+    });
+
+    return this.findOne(tenantId, saved.id);
+  }
+
+  /** Venda de balcão sem pulseira, CPF ou cadastro. */
+  async openWalkIn(
+    tenantId: string,
+    dto: OpenWalkInDto,
+    operadorId?: string,
+  ) {
+    const event = dto.event_id
+      ? await this.eventsService.findOne(tenantId, dto.event_id)
+      : await this.eventsService.ensureDefaultEvent(tenantId);
+
+    const numero = await this.nextNumero(tenantId);
+    const saved = await this.comandasRepo.save(
+      this.comandasRepo.create({
+        tenantId,
+        cardId: null,
+        customerId: null,
+        cardToken: null,
+        eventId: event.id,
+        numero,
+        status: ComandaStatus.OPEN,
+        subtotal: 0,
+        desconto: 0,
+        total: 0,
+        totalPago: 0,
+        abertaPor: operadorId ?? null,
+      }),
+    );
+
+    await this.integrations.emitEvent(tenantId, 'comanda.opened', {
+      comanda_id: saved.id,
+      modalidade: 'avulsa',
+      numero: saved.numero,
+    });
+
+    return {
+      acao: 'venda_avulsa_aberta',
+      cartao: null,
+      comanda: await this.findOne(tenantId, saved.id),
+      formas_pagamento: Object.values(PaymentMethod).filter(
+        (forma) => forma !== PaymentMethod.SALDO_PULSEIRA,
+      ),
     };
   }
 
@@ -431,6 +572,12 @@ export class ComandasService {
 
       for (const pag of dto.pagamentos) {
         if (pag.forma === PaymentMethod.SALDO_PULSEIRA) {
+          // Sem esta checagem, o id nulo é ignorado no filtro e viria outro cartão
+          if (!comanda.cardId) {
+            throw new BadRequestException(
+              'Esta venda não tem pulseira. Escolha outra forma de pagamento.',
+            );
+          }
           const card = await manager.findOneBy(Card, { id: comanda.cardId });
           if (!card) {
             throw new BadRequestException('Cartão da comanda não encontrado');
@@ -495,7 +642,9 @@ export class ComandasService {
       return {
         ...result,
         liberado_para_nova_comanda: true,
-        mensagem: 'Comanda já estava quitada. Cartão liberado para nova comanda.',
+        mensagem: result.card_id
+          ? 'Comanda já estava quitada. Cartão liberado para nova comanda.'
+          : 'Venda avulsa já estava paga.',
       };
     }
     try {
@@ -523,7 +672,9 @@ export class ComandasService {
       liberado_para_nova_comanda: result.status === 'paid',
       mensagem:
         result.status === 'paid'
-          ? 'Comanda paga. Cartão liberado para nova comanda.'
+          ? result.card_id
+            ? 'Comanda paga. Cartão liberado para nova comanda.'
+            : 'Venda avulsa paga.'
           : `Pagamento parcial registrado. Restante: R$ ${result.restante.toFixed(2)}`,
     };
   }

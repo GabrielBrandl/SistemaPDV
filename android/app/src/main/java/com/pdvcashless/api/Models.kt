@@ -33,9 +33,63 @@ data class NfcTapRequest(
     val event_id: String? = null,
 )
 
+data class OpenWalkInRequest(
+    val event_id: String? = null,
+)
+
+data class OpenQrRequest(
+    val codigo: String,
+    val event_id: String? = null,
+)
+
+data class LookupCpfRequest(val cpf: String)
+
+data class LookupCpfResponse(
+    val encontrado: Boolean,
+    val cpf: String,
+    val cliente: CustomerDto? = null,
+)
+
+data class CustomerDto(
+    val id: String,
+    val nome: String,
+    val cpf: String,
+    val telefone: String,
+)
+
+data class RegisterCustomerRequest(
+    val nome: String,
+    val cpf: String,
+    val telefone: String,
+    val uid_nfc: String,
+    val lgpd_consent: Boolean = true,
+    val event_id: String? = null,
+)
+
+data class CheckinCustomerRequest(
+    val cpf: String,
+    val uid_nfc: String,
+    val event_id: String? = null,
+)
+
+data class BindCustomerResponse(
+    val origem: String,
+    val mensagem: String,
+    val cliente: CustomerDto,
+    val cartao: BoundCardDto,
+    val comanda: ComandaDto,
+)
+
+data class BoundCardDto(
+    val uid: String,
+    val status: String,
+    val session_token: String? = null,
+    val qr_code: String? = null,
+)
+
 data class NfcTapResponse(
     val acao: String,
-    val cartao: CartaoDto,
+    val cartao: CartaoDto?,
     val comanda: ComandaDto,
 )
 
@@ -56,6 +110,8 @@ data class ComandaDto(
     val itens: List<ComandaItemDto> = emptyList(),
     val cliente_nome: String? = null,
     val card_uid: String? = null,
+    val card_token: String? = null,
+    val modalidade: String? = null,
 )
 
 data class ComandaItemDto(

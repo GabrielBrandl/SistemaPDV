@@ -56,6 +56,7 @@ export function App() {
           {/* Terminais fullscreen (/t/*) */}
           <Route element={<ProtectedRoute bare permission="pos.sell" />}>
             <Route path="/t/pos" element={<PosPage />} />
+            <Route path="/t/cadastro" element={<CadastroPage />} />
           </Route>
           <Route element={<ProtectedRoute bare permission="recharge.create" />}>
             <Route path="/t/recarga" element={<TerminalRechargePage />} />

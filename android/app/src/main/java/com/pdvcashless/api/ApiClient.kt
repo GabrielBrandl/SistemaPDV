@@ -21,6 +21,21 @@ interface PdvApi {
     @POST("comandas/nfc/tap")
     suspend fun nfcTap(@Body body: NfcTapRequest): NfcTapResponse
 
+    @POST("comandas/avulsa")
+    suspend fun openWalkIn(@Body body: OpenWalkInRequest = OpenWalkInRequest()): NfcTapResponse
+
+    @POST("comandas/qr")
+    suspend fun openByQr(@Body body: OpenQrRequest): NfcTapResponse
+
+    @POST("customers/lookup")
+    suspend fun lookupCustomer(@Body body: LookupCpfRequest): LookupCpfResponse
+
+    @POST("customers/register")
+    suspend fun registerCustomer(@Body body: RegisterCustomerRequest): BindCustomerResponse
+
+    @POST("customers/checkin")
+    suspend fun checkinCustomer(@Body body: CheckinCustomerRequest): BindCustomerResponse
+
     @POST("comandas/{id}/items")
     suspend fun addItems(@Path("id") id: String, @Body body: AddItemsRequest): ComandaDto
 

@@ -12,6 +12,8 @@ import {
   AddComandaItemsDto,
   CloseComandaDto,
   NfcTapDto,
+  OpenQrDto,
+  OpenWalkInDto,
   PayComandaDto,
 } from './dto/comanda.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -41,6 +43,24 @@ export class ComandasController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.comandasService.nfcTap(tenantId, dto, user.id);
+  }
+
+  @Post('qr')
+  openByQr(
+    @TenantId() tenantId: string,
+    @Body() dto: OpenQrDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.comandasService.openByQr(tenantId, dto, user.id);
+  }
+
+  @Post('avulsa')
+  openWalkIn(
+    @TenantId() tenantId: string,
+    @Body() dto: OpenWalkInDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.comandasService.openWalkIn(tenantId, dto, user.id);
   }
 
   @Get(':id')
