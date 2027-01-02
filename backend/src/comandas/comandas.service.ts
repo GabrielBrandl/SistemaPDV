@@ -5,9 +5,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 import {
+  Card,
   Comanda,
   ComandaItem,
   ComandaPayment,
@@ -47,6 +48,27 @@ export class ComandasService {
     private readonly eventsService: EventsService,
     private readonly audit: AuditService,
   ) {}
+
+  /**
+   * Executa `fn` em uma transação com a linha da comanda travada (FOR UPDATE).
+   * Itens, fechamento, pagamento e cancelamento passam por aqui, então ações
+   * simultâneas na mesma comanda entram em fila. Dentro de `fn`, use só o
+   * `manager`. Ordem das travas: comanda e depois cartão.
+   */
+  private withLockedComanda<T>(
+    tenantId: string,
+    id: string,
+    fn: (comanda: Comanda, manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    return this.comandasRepo.manager.transaction(async (manager) => {
+      const comanda = await manager.findOne(Comanda, {
+        where: { id, tenantId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!comanda) throw new NotFoundException('Comanda não encontrada');
+      return fn(comanda, manager);
+    });
+  }
 
   private async nextNumero(tenantId: string): Promise<number> {
     const last = await this.comandasRepo.findOne({
@@ -368,62 +390,65 @@ export class ComandasService {
     comandaId: string,
     dto: AddComandaItemsDto,
   ) {
-    const comanda = await this.comandasRepo.findOne({
-      where: { id: comandaId, tenantId },
-      relations: { items: true, card: true },
-    });
-    if (!comanda) throw new NotFoundException('Comanda não encontrada');
-    if (comanda.status !== ComandaStatus.OPEN) {
-      throw new BadRequestException(
-        'Só é possível adicionar itens em comanda aberta. Reabra após o pagamento.',
-      );
-    }
+    await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
+      if (comanda.status !== ComandaStatus.OPEN) {
+        throw new BadRequestException(
+          'Só é possível adicionar itens em comanda aberta. Reabra após o pagamento.',
+        );
+      }
 
-    for (const input of dto.itens) {
-      const product = await this.productsRepo.findOne({
-        where: { id: input.produto_id, tenantId, ativo: true },
+      const itens = await manager.find(ComandaItem, {
+        where: { comandaId: comanda.id },
       });
-      if (!product) {
-        throw new BadRequestException(`Produto ${input.produto_id} inválido`);
-      }
-
-      const existing = (comanda.items || []).find(
-        (i) => i.produtoId === product.id && !i.observacao && !input.observacao,
-      );
-
-      if (existing) {
-        existing.qtd += input.qtd;
-        const quote = await this.promotions.quoteLine(
-          tenantId,
-          product,
-          existing.qtd,
-        );
-        existing.precoUnit = quote.precoUnit;
-        existing.total = quote.total;
-        await this.itemsRepo.save(existing);
-      } else {
-        const quote = await this.promotions.quoteLine(
-          tenantId,
-          product,
-          input.qtd,
-        );
-        const item = this.itemsRepo.create({
-          comandaId: comanda.id,
-          produtoId: product.id,
-          nome: product.nome,
-          qtd: input.qtd,
-          precoUnit: quote.precoUnit,
-          total: quote.total,
-          observacao: input.observacao ?? null,
+      for (const input of dto.itens) {
+        const product = await manager.findOne(Product, {
+          where: { id: input.produto_id, tenantId, ativo: true },
         });
-        await this.itemsRepo.save(item);
-      }
-    }
+        if (!product) {
+          throw new BadRequestException(`Produto ${input.produto_id} inválido`);
+        }
 
-    await this.recalcTotals(comanda.id);
-    const result = await this.findOne(tenantId, comanda.id);
+        const existing = itens.find(
+          (i) => i.produtoId === product.id && !i.observacao && !input.observacao,
+        );
+
+        if (existing) {
+          existing.qtd += input.qtd;
+          const quote = await this.promotions.quoteLine(
+            tenantId,
+            product,
+            existing.qtd,
+            manager,
+          );
+          existing.precoUnit = quote.precoUnit;
+          existing.total = quote.total;
+          await manager.save(existing);
+        } else {
+          const quote = await this.promotions.quoteLine(
+            tenantId,
+            product,
+            input.qtd,
+            manager,
+          );
+          const item = this.itemsRepo.create({
+            comandaId: comanda.id,
+            produtoId: product.id,
+            nome: product.nome,
+            qtd: input.qtd,
+            precoUnit: quote.precoUnit,
+            total: quote.total,
+            observacao: input.observacao ?? null,
+          });
+          itens.push(await manager.save(item));
+        }
+      }
+
+      await this.recalcTotals(comanda, manager);
+    });
+
+    const result = await this.findOne(tenantId, comandaId);
     await this.integrations.emitEvent(tenantId, 'comanda.items_added', {
-      comanda_id: comanda.id,
+      comanda_id: comandaId,
       itens: dto.itens,
       total: result.total,
     });
@@ -436,19 +461,6 @@ export class ComandasService {
     itemId: string,
     qtd: number,
   ) {
-    const comanda = await this.comandasRepo.findOne({
-      where: { id: comandaId, tenantId },
-    });
-    if (!comanda) throw new NotFoundException('Comanda não encontrada');
-    if (comanda.status !== ComandaStatus.OPEN) {
-      throw new BadRequestException('Comanda não está aberta');
-    }
-
-    const item = await this.itemsRepo.findOne({
-      where: { id: itemId, comandaId },
-    });
-    if (!item) throw new NotFoundException('Item não encontrado');
-
     const nextQty = Math.floor(Number(qtd));
     if (!Number.isFinite(nextQty) || nextQty < 0) {
       throw new BadRequestException('Quantidade inválida');
@@ -457,53 +469,63 @@ export class ComandasService {
       return this.removeItem(tenantId, comandaId, itemId);
     }
 
-    const product = await this.productsRepo.findOne({
-      where: { id: item.produtoId, tenantId },
+    await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
+      if (comanda.status !== ComandaStatus.OPEN) {
+        throw new BadRequestException('Comanda não está aberta');
+      }
+      const item = await manager.findOne(ComandaItem, {
+        where: { id: itemId, comandaId },
+      });
+      if (!item) throw new NotFoundException('Item não encontrado');
+
+      const product = await manager.findOne(Product, {
+        where: { id: item.produtoId, tenantId },
+      });
+      if (product) {
+        const quote = await this.promotions.quoteLine(
+          tenantId,
+          product,
+          nextQty,
+          manager,
+        );
+        item.precoUnit = quote.precoUnit;
+        item.total = quote.total;
+      } else {
+        item.total = Number(item.precoUnit) * nextQty;
+      }
+      item.qtd = nextQty;
+      await manager.save(item);
+      await this.recalcTotals(comanda, manager);
     });
-    if (product) {
-      const quote = await this.promotions.quoteLine(tenantId, product, nextQty);
-      item.precoUnit = quote.precoUnit;
-      item.total = quote.total;
-    } else {
-      item.total = Number(item.precoUnit) * nextQty;
-    }
-    item.qtd = nextQty;
-    await this.itemsRepo.save(item);
-    await this.recalcTotals(comandaId);
     return this.findOne(tenantId, comandaId);
   }
 
   async removeItem(tenantId: string, comandaId: string, itemId: string) {
-    const comanda = await this.comandasRepo.findOne({
-      where: { id: comandaId, tenantId },
-    });
-    if (!comanda) throw new NotFoundException('Comanda não encontrada');
-    if (comanda.status !== ComandaStatus.OPEN) {
-      throw new BadRequestException('Comanda não está aberta');
-    }
+    await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
+      if (comanda.status !== ComandaStatus.OPEN) {
+        throw new BadRequestException('Comanda não está aberta');
+      }
 
-    const item = await this.itemsRepo.findOne({
-      where: { id: itemId, comandaId },
+      const item = await manager.findOne(ComandaItem, {
+        where: { id: itemId, comandaId },
+      });
+      if (!item) throw new NotFoundException('Item não encontrado');
+      await manager.remove(item);
+      await this.recalcTotals(comanda, manager);
     });
-    if (!item) throw new NotFoundException('Item não encontrado');
-    await this.itemsRepo.remove(item);
-    await this.recalcTotals(comandaId);
+
     return this.findOne(tenantId, comandaId);
   }
 
-  private async recalcTotals(comandaId: string) {
-    const comanda = await this.comandasRepo.findOne({
-      where: { id: comandaId },
-      relations: { items: true },
+  private async recalcTotals(comanda: Comanda, manager: EntityManager) {
+    const itens = await manager.find(ComandaItem, {
+      where: { comandaId: comanda.id },
     });
-    if (!comanda) return;
-    const subtotal = (comanda.items || []).reduce(
-      (sum, i) => sum + Number(i.total),
-      0,
-    );
-    comanda.subtotal = subtotal;
-    comanda.total = Math.max(0, subtotal - Number(comanda.desconto));
-    await this.comandasRepo.save(comanda);
+    const subtotal = itens.reduce((sum, i) => sum + Number(i.total), 0);
+    await manager.update(Comanda, comanda.id, {
+      subtotal,
+      total: Math.max(0, subtotal - Number(comanda.desconto)),
+    });
   }
 
   /** Solicita fechamento — comanda fica pendente de pagamento e não aceita mais itens */
@@ -514,44 +536,51 @@ export class ComandasService {
     operadorId?: string,
     actorRole?: string,
   ) {
-    const comanda = await this.comandasRepo.findOne({
-      where: { id: comandaId, tenantId },
-      relations: { items: true },
-    });
-    if (!comanda) throw new NotFoundException('Comanda não encontrada');
-    if (comanda.status !== ComandaStatus.OPEN) {
-      throw new BadRequestException('Comanda já foi fechada ou paga');
-    }
-    if (!comanda.items?.length) {
-      throw new BadRequestException('Comanda sem itens');
-    }
+    const descontoAnterior = await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
+      if (comanda.status !== ComandaStatus.OPEN) {
+        throw new BadRequestException('Comanda já foi fechada ou paga');
+      }
+      const itens = await manager.countBy(ComandaItem, {
+        comandaId: comanda.id,
+      });
+      if (!itens) {
+        throw new BadRequestException('Comanda sem itens');
+      }
 
-    const descontoAtual = Number(comanda.desconto);
-    if (dto.desconto != null && Number(dto.desconto) !== descontoAtual) {
-      if (!can(actorRole, 'refund.approve')) {
-        throw new ForbiddenException('Desconto exige aprovação de supervisor');
+      const descontoAtual = Number(comanda.desconto);
+      const mudouDesconto =
+        dto.desconto != null && Number(dto.desconto) !== descontoAtual;
+      if (mudouDesconto) {
+        if (!can(actorRole, 'refund.approve')) {
+          throw new ForbiddenException('Desconto exige aprovação de supervisor');
+        }
+        if (Number(dto.desconto) > Number(comanda.subtotal)) {
+          throw new BadRequestException('Desconto não pode ser maior que o subtotal');
+        }
       }
-      if (Number(dto.desconto) > Number(comanda.subtotal)) {
-        throw new BadRequestException('Desconto não pode ser maior que o subtotal');
-      }
+
+      comanda.desconto = dto.desconto ?? descontoAtual;
+      comanda.total = Math.max(0, Number(comanda.subtotal) - Number(comanda.desconto));
+      comanda.status = ComandaStatus.PENDING_PAYMENT;
+      comanda.fechadaEm = new Date();
+      comanda.fechadaPor = operadorId ?? null;
+      comanda.observacao = dto.observacao ?? comanda.observacao;
+      await manager.save(comanda);
+      return mudouDesconto ? descontoAtual : null;
+    });
+
+    // Fora da trava: a auditoria usa outra conexão
+    if (descontoAnterior !== null) {
       await this.audit.log({
         tenantId,
         actorUserId: operadorId,
         acao: 'comanda.desconto',
         entidadeTipo: 'comanda',
         entidadeId: comandaId,
-        antes: { desconto: descontoAtual },
+        antes: { desconto: descontoAnterior },
         depois: { desconto: Number(dto.desconto) },
       });
     }
-
-    comanda.desconto = dto.desconto ?? descontoAtual;
-    comanda.total = Math.max(0, Number(comanda.subtotal) - Number(comanda.desconto));
-    comanda.status = ComandaStatus.PENDING_PAYMENT;
-    comanda.fechadaEm = new Date();
-    comanda.fechadaPor = operadorId ?? null;
-    comanda.observacao = dto.observacao ?? comanda.observacao;
-    await this.comandasRepo.save(comanda);
 
     const result = await this.findOne(tenantId, comandaId);
     await this.integrations.emitEvent(tenantId, 'comanda.closed', {
@@ -563,20 +592,19 @@ export class ComandasService {
 
   /** Reabre comanda pendente de pagamento para adicionar mais itens */
   async reopen(tenantId: string, comandaId: string) {
-    const comanda = await this.comandasRepo.findOne({
-      where: { id: comandaId, tenantId },
+    await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
+      if (comanda.status !== ComandaStatus.PENDING_PAYMENT) {
+        throw new BadRequestException('Só é possível reabrir comanda aguardando pagamento');
+      }
+      if (Number(comanda.totalPago) > 0) {
+        throw new BadRequestException('Já houve pagamento parcial — não é possível reabrir');
+      }
+      comanda.status = ComandaStatus.OPEN;
+      comanda.fechadaEm = null;
+      comanda.fechadaPor = null;
+      await manager.save(comanda);
     });
-    if (!comanda) throw new NotFoundException('Comanda não encontrada');
-    if (comanda.status !== ComandaStatus.PENDING_PAYMENT) {
-      throw new BadRequestException('Só é possível reabrir comanda aguardando pagamento');
-    }
-    if (Number(comanda.totalPago) > 0) {
-      throw new BadRequestException('Já houve pagamento parcial — não é possível reabrir');
-    }
-    comanda.status = ComandaStatus.OPEN;
-    comanda.fechadaEm = null;
-    comanda.fechadaPor = null;
-    await this.comandasRepo.save(comanda);
+
     return this.findOne(tenantId, comandaId);
   }
 
@@ -588,151 +616,167 @@ export class ComandasService {
     operadorId?: string,
     opts?: { fromIntent?: boolean; actorRole?: string },
   ) {
-    const comanda = await this.comandasRepo.findOne({
-      where: { id: comandaId, tenantId },
-      relations: { items: true, card: true },
-    });
-    if (!comanda) throw new NotFoundException('Comanda não encontrada');
-    if (
-      comanda.status !== ComandaStatus.PENDING_PAYMENT &&
-      comanda.status !== ComandaStatus.OPEN
-    ) {
-      throw new BadRequestException('Comanda não está disponível para pagamento');
-    }
-    if (comanda.status === ComandaStatus.OPEN) {
-      if (!comanda.items?.length) {
-        throw new BadRequestException('Comanda sem itens');
+    const desfecho = await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
+      if (
+        comanda.status !== ComandaStatus.PENDING_PAYMENT &&
+        comanda.status !== ComandaStatus.OPEN
+      ) {
+        throw new BadRequestException('Comanda não está disponível para pagamento');
       }
-      await this.comandasRepo.update(
+      const itens = await manager.find(ComandaItem, {
+        where: { comandaId: comanda.id },
+      });
+      if (comanda.status === ComandaStatus.OPEN) {
+        if (!itens.length) {
+          throw new BadRequestException('Comanda sem itens');
+        }
+        await manager.update(
+          Comanda,
+          { id: comanda.id },
+          {
+            status: ComandaStatus.PENDING_PAYMENT,
+            fechadaEm: new Date(),
+            fechadaPor: operadorId ?? null,
+          },
+        );
+        comanda.status = ComandaStatus.PENDING_PAYMENT;
+      }
+
+      // Recalcula a partir dos pagamentos já confirmados (evita inconsistência)
+      const pagosAnteriores = await manager.find(ComandaPayment, {
+        where: { comandaId: comanda.id, status: PaymentStatus.CONFIRMED },
+      });
+      const jaPago = pagosAnteriores.reduce((s, p) => s + Number(p.valor), 0);
+      const total = Number(comanda.total);
+      const restanteAntes = Number((total - jaPago).toFixed(2));
+      const pagamentosNovos = dto.pagamentos.filter((pag) => {
+        if (!pag.referencia_externa) return true;
+        return !pagosAnteriores.some(
+          (p) => p.referenciaExterna === pag.referencia_externa,
+        );
+      });
+      const somaPagamentos = pagamentosNovos.reduce((s, p) => s + Number(p.valor), 0);
+
+      if (restanteAntes <= 0) {
+        await manager.update(
+          Comanda,
+          { id: comanda.id },
+          { totalPago: total, status: ComandaStatus.PAID, pagaEm: new Date() },
+        );
+        return 'ja_quitada' as const;
+      }
+
+      if (!pagamentosNovos.length) return 'repetido' as const;
+
+      if (somaPagamentos <= 0) {
+        throw new BadRequestException('Informe ao menos um pagamento');
+      }
+      if (somaPagamentos > restanteAntes + 0.009) {
+        throw new BadRequestException(
+          `Valor dos pagamentos (R$ ${somaPagamentos.toFixed(2)}) excede o restante (R$ ${restanteAntes.toFixed(2)})`,
+        );
+      }
+
+      const electronic = new Set([
+        PaymentMethod.PIX,
+        PaymentMethod.CREDITO,
+        PaymentMethod.DEBITO,
+      ]);
+      if (!opts?.fromIntent) {
+        for (const pag of pagamentosNovos) {
+          if (electronic.has(pag.forma)) {
+            throw new BadRequestException(
+              'PIX e cartão devem ser confirmados pelo fluxo da maquininha',
+            );
+          }
+          if (pag.forma === PaymentMethod.CORTESIA && !can(opts?.actorRole, 'refund.approve')) {
+            throw new ForbiddenException('Cortesia exige aprovação de supervisor');
+          }
+        }
+      }
+
+      for (const pag of pagamentosNovos) {
+        if (pag.forma === PaymentMethod.SALDO_PULSEIRA) {
+          // Sem esta checagem, o id nulo é ignorado no filtro e viria outro cartão
+          if (!comanda.cardId) {
+            throw new BadRequestException(
+              'Esta venda não tem pulseira. Escolha outra forma de pagamento.',
+            );
+          }
+          const card = await manager.findOneBy(Card, { id: comanda.cardId });
+          if (!card) {
+            throw new BadRequestException('Cartão da comanda não encontrado');
+          }
+          const disponivel = await this.cardsService.getAvailableBalance(
+            card,
+            manager,
+          );
+          if (disponivel < pag.valor) {
+            throw new BadRequestException(
+              `Saldo da pulseira insuficiente (R$ ${disponivel.toFixed(2)})`,
+            );
+          }
+          const reserve = await this.cardsService.reserve(tenantId, card.uidNfc, {
+            valor: pag.valor,
+            transacao_id: uuidv4(),
+            pdv_id: 'comanda',
+          }, manager);
+          await this.cardsService.confirm(tenantId, card.uidNfc, {
+            reserva_id: reserve.reserva_id,
+            itens: itens.map((i) => ({
+              produto_id: i.produtoId,
+              qtd: i.qtd,
+              preco_unit: Number(i.precoUnit),
+            })),
+            pdv_id: 'comanda',
+          }, manager);
+        }
+      }
+
+      for (const pag of pagamentosNovos) {
+        await manager.save(
+          this.paymentsRepo.create({
+            comandaId: comanda.id,
+            forma: pag.forma,
+            valor: pag.valor,
+            status: PaymentStatus.CONFIRMED,
+            referenciaExterna: pag.referencia_externa ?? null,
+            gateway: pag.gateway ?? String(pag.forma),
+            operadorId: operadorId ?? null,
+          }),
+        );
+      }
+
+      const novoTotalPago = Number((jaPago + somaPagamentos).toFixed(2));
+      const pagoTotal = novoTotalPago >= total - 0.009;
+
+      await manager.update(
+        Comanda,
         { id: comanda.id },
         {
-          status: ComandaStatus.PENDING_PAYMENT,
-          fechadaEm: new Date(),
-          fechadaPor: operadorId ?? null,
+          totalPago: pagoTotal ? total : novoTotalPago,
+          status: pagoTotal ? ComandaStatus.PAID : ComandaStatus.PENDING_PAYMENT,
+          pagaEm: pagoTotal ? new Date() : null,
         },
       );
-      comanda.status = ComandaStatus.PENDING_PAYMENT;
-    }
-
-    // Recalcula a partir dos pagamentos já confirmados (evita inconsistência)
-    const pagosAnteriores = await this.paymentsRepo.find({
-      where: { comandaId: comanda.id, status: PaymentStatus.CONFIRMED },
+      return 'registrado' as const;
     });
-    const jaPago = pagosAnteriores.reduce((s, p) => s + Number(p.valor), 0);
-    const total = Number(comanda.total);
-    const restanteAntes = Number((total - jaPago).toFixed(2));
-    const pagamentosNovos = dto.pagamentos.filter((pag) => {
-      if (!pag.referencia_externa) return true;
-      return !pagosAnteriores.some(
-        (p) => p.referenciaExterna === pag.referencia_externa,
-      );
-    });
-    const somaPagamentos = pagamentosNovos.reduce((s, p) => s + Number(p.valor), 0);
 
-    if (restanteAntes <= 0) {
-      await this.comandasRepo.update(
-        { id: comanda.id },
-        { totalPago: total, status: ComandaStatus.PAID, pagaEm: new Date() },
-      );
-      const already = await this.findOne(tenantId, comandaId);
+    const result = await this.findOne(tenantId, comandaId);
+    if (desfecho === 'repetido') return result;
+
+    const visitaVirtual = isVirtualVisitUid(result.card_uid);
+    if (desfecho === 'ja_quitada') {
       return {
-        ...already,
+        ...result,
         liberado_para_nova_comanda: true,
-        mensagem: !comanda.cardId
+        mensagem: !result.card_id
           ? 'Venda avulsa já estava paga.'
-          : isVirtualVisitUid(comanda.card?.uidNfc)
+          : visitaVirtual
             ? 'Comanda já estava quitada. Encerre a visita na saída.'
             : 'Comanda já estava quitada. Cartão liberado para nova comanda.',
       };
     }
-
-    if (!pagamentosNovos.length) {
-      return this.findOne(tenantId, comandaId);
-    }
-
-    if (somaPagamentos <= 0) {
-      throw new BadRequestException('Informe ao menos um pagamento');
-    }
-    if (somaPagamentos > restanteAntes + 0.009) {
-      throw new BadRequestException(
-        `Valor dos pagamentos (R$ ${somaPagamentos.toFixed(2)}) excede o restante (R$ ${restanteAntes.toFixed(2)})`,
-      );
-    }
-
-    const electronic = new Set([
-      PaymentMethod.PIX,
-      PaymentMethod.CREDITO,
-      PaymentMethod.DEBITO,
-    ]);
-    if (!opts?.fromIntent) {
-      for (const pag of pagamentosNovos) {
-        if (electronic.has(pag.forma)) {
-          throw new BadRequestException(
-            'PIX e cartão devem ser confirmados pelo fluxo da maquininha',
-          );
-        }
-        if (pag.forma === PaymentMethod.CORTESIA && !can(opts?.actorRole, 'refund.approve')) {
-          throw new ForbiddenException('Cortesia exige aprovação de supervisor');
-        }
-      }
-    }
-
-    for (const pag of pagamentosNovos) {
-      if (pag.forma === PaymentMethod.SALDO_PULSEIRA) {
-        if (!comanda.card?.uidNfc) {
-          throw new BadRequestException('Cartão da comanda não encontrado');
-        }
-        const card = await this.cardsService.findByUid(tenantId, comanda.card.uidNfc);
-        const disponivel = await this.cardsService.getAvailableBalance(card);
-        if (disponivel < pag.valor) {
-          throw new BadRequestException(
-            `Saldo da pulseira insuficiente (R$ ${disponivel.toFixed(2)})`,
-          );
-        }
-        const reserve = await this.cardsService.reserve(tenantId, card.uidNfc, {
-          valor: pag.valor,
-          transacao_id: uuidv4(),
-          pdv_id: 'comanda',
-        });
-        await this.cardsService.confirm(tenantId, card.uidNfc, {
-          reserva_id: reserve.reserva_id,
-          itens: (comanda.items || []).map((i) => ({
-            produto_id: i.produtoId,
-            qtd: i.qtd,
-            preco_unit: Number(i.precoUnit),
-          })),
-          pdv_id: 'comanda',
-        });
-      }
-    }
-
-    for (const pag of pagamentosNovos) {
-      await this.paymentsRepo.save(
-        this.paymentsRepo.create({
-          comandaId: comanda.id,
-          forma: pag.forma,
-          valor: pag.valor,
-          status: PaymentStatus.CONFIRMED,
-          referenciaExterna: pag.referencia_externa ?? null,
-          gateway: pag.gateway ?? String(pag.forma),
-          operadorId: operadorId ?? null,
-        }),
-      );
-    }
-
-    const novoTotalPago = Number((jaPago + somaPagamentos).toFixed(2));
-    const pagoTotal = novoTotalPago >= total - 0.009;
-
-    await this.comandasRepo.update(
-      { id: comanda.id },
-      {
-        totalPago: pagoTotal ? total : novoTotalPago,
-        status: pagoTotal ? ComandaStatus.PAID : ComandaStatus.PENDING_PAYMENT,
-        pagaEm: pagoTotal ? new Date() : null,
-      },
-    );
-
-    const result = await this.findOne(tenantId, comandaId);
     try {
       await this.integrations.emitEvent(tenantId, 'comanda.payment', {
         comanda_id: comandaId,
@@ -758,9 +802,9 @@ export class ComandasService {
       liberado_para_nova_comanda: result.status === 'paid',
       mensagem:
         result.status === 'paid'
-          ? !comanda.cardId
+          ? !result.card_id
             ? 'Venda avulsa paga.'
-            : isVirtualVisitUid(comanda.card?.uidNfc)
+            : visitaVirtual
               ? 'Comanda paga. Encerre a visita na saída com CPF ou QR Code.'
               : 'Comanda paga. Cartão liberado para nova comanda.'
           : `Pagamento parcial registrado. Restante: R$ ${result.restante.toFixed(2)}`,
@@ -768,19 +812,21 @@ export class ComandasService {
   }
 
   async cancel(tenantId: string, comandaId: string) {
-    const comanda = await this.comandasRepo.findOne({
-      where: { id: comandaId, tenantId },
-      relations: { payments: true },
+    await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
+      if (comanda.status === ComandaStatus.PAID) {
+        throw new BadRequestException('Não é possível cancelar comanda paga');
+      }
+      const pagos = await manager.countBy(ComandaPayment, {
+        comandaId: comanda.id,
+        status: PaymentStatus.CONFIRMED,
+      });
+      if (pagos) {
+        throw new BadRequestException('Há pagamentos confirmados — estorne antes de cancelar');
+      }
+      comanda.status = ComandaStatus.CANCELLED;
+      await manager.save(comanda);
     });
-    if (!comanda) throw new NotFoundException('Comanda não encontrada');
-    if (comanda.status === ComandaStatus.PAID) {
-      throw new BadRequestException('Não é possível cancelar comanda paga');
-    }
-    if ((comanda.payments || []).some((p) => p.status === PaymentStatus.CONFIRMED)) {
-      throw new BadRequestException('Há pagamentos confirmados — estorne antes de cancelar');
-    }
-    comanda.status = ComandaStatus.CANCELLED;
-    await this.comandasRepo.save(comanda);
+
     await this.integrations.emitEvent(tenantId, 'comanda.cancelled', {
       comanda_id: comandaId,
     });

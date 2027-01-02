@@ -107,7 +107,13 @@ export class ExitService {
         if (!existingVirtual.sessionToken) {
           existingVirtual.sessionToken = randomBytes(24).toString('hex');
         }
-        card = await this.cardsRepo.save(existingVirtual);
+        await this.cardsRepo.update(existingVirtual.id, {
+          customerId: existingVirtual.customerId,
+          clienteNome: existingVirtual.clienteNome,
+          status: existingVirtual.status,
+          sessionToken: existingVirtual.sessionToken,
+        });
+        card = existingVirtual;
       }
     }
 
@@ -288,7 +294,11 @@ export class ExitService {
 
     card.status = CardStatus.EXITED;
     card.sessionToken = null;
-    await this.cardsRepo.save(card);
+    // Sem o saldo: salvar o cartão inteiro regravaria um valor antigo
+    await this.cardsRepo.update(card.id, {
+      status: card.status,
+      sessionToken: card.sessionToken,
+    });
 
     const virtual = isVirtualVisitUid(card.uidNfc);
     return {
@@ -383,7 +393,8 @@ export class ExitService {
       throw new BadRequestException('Cartão ainda possui comanda em aberto');
     }
     card.status = CardStatus.ACTIVE;
-    await this.cardsRepo.save(card);
+    // Só o status: salvar o cartão inteiro regravaria um saldo antigo
+    await this.cardsRepo.update(card.id, { status: card.status });
     return { uid: card.uidNfc, status: card.status, mensagem: 'Cartão reativado' };
   }
 }

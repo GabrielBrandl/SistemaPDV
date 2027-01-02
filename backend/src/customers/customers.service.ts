@@ -392,7 +392,14 @@ export class CustomersService {
       card.sessionToken = token;
       card.status = CardStatus.ACTIVE;
       card.eventId = resolvedEventId;
-      await this.cardsRepo.save(card);
+      // Sem o saldo: salvar o cartão inteiro regravaria um valor antigo
+      await this.cardsRepo.update(card.id, {
+        customerId: card.customerId,
+        clienteNome: card.clienteNome,
+        sessionToken: card.sessionToken,
+        status: card.status,
+        eventId: card.eventId,
+      });
     }
 
     if (!virtual) {
@@ -478,7 +485,10 @@ export class CustomersService {
 
     virtual.status = CardStatus.EXITED;
     virtual.sessionToken = null;
-    await this.cardsRepo.save(virtual);
+    await this.cardsRepo.update(virtual.id, {
+      status: virtual.status,
+      sessionToken: virtual.sessionToken,
+    });
   }
 
   async list(tenantId: string) {

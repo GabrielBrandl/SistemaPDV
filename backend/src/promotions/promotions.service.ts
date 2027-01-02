@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import {
   Product,
   Promotion,
@@ -37,8 +37,9 @@ export class PromotionsService {
     });
   }
 
-  async findActive(tenantId: string) {
-    return this.promotionsRepo.find({ where: { tenantId, ativo: true } });
+  async findActive(tenantId: string, manager?: EntityManager) {
+    const repo = manager?.getRepository(Promotion) ?? this.promotionsRepo;
+    return repo.find({ where: { tenantId, ativo: true } });
   }
 
   serialize(promo: Promotion) {
@@ -199,8 +200,14 @@ export class PromotionsService {
     });
   }
 
-  async quoteLine(tenantId: string, product: Product, qty: number) {
-    const promotions = await this.findActive(tenantId);
+  /** Dentro de uma transação, passe o `manager` para não abrir outra conexão. */
+  async quoteLine(
+    tenantId: string,
+    product: Product,
+    qty: number,
+    manager?: EntityManager,
+  ) {
+    const promotions = await this.findActive(tenantId, manager);
     const promo = pickPromotion(
       promotions,
       {
