@@ -1,11 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { Repository } from 'typeorm';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
 import {
   AuditLog,
   Card,
@@ -14,6 +16,7 @@ import {
   Event,
   InvoiceStatus,
   PdvTerminal,
+  RefreshToken,
   SubscriptionInvoice,
   Tenant,
   TenantPlan,
@@ -23,6 +26,7 @@ import {
 } from '../database/entities';
 import { applyPlanLimits, getPlanDefinition, PLAN_CATALOG } from '../plans/plans.config';
 import { ProvisionCompanyDto } from './dto/provision-company.dto';
+import { sanitizeTenant } from '../common/sanitize-tenant';
 
 @Injectable()
 export class PlatformService {
@@ -41,6 +45,10 @@ export class PlatformService {
     private readonly invoicesRepo: Repository<SubscriptionInvoice>,
     @InjectRepository(AuditLog)
     private readonly auditRepo: Repository<AuditLog>,
+    @InjectRepository(RefreshToken)
+    private readonly refreshRepo: Repository<RefreshToken>,
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
   ) {}
 
   listPlans() {
@@ -84,7 +92,7 @@ export class PlatformService {
       by_plan: byPlan,
       admins_cadastrados: users,
       faturas_pendentes: invoicesPending,
-      recentes: recent,
+      recentes: recent.map((tenant) => sanitizeTenant(tenant)),
       planos: PLAN_CATALOG,
     };
   }
@@ -105,7 +113,7 @@ export class PlatformService {
             this.comandasRepo.count({ where: { tenantId: t.id } }),
           ]);
         return {
-          ...t,
+          ...sanitizeTenant(t),
           metrics: { usuarios, eventos, terminais, cartoes, comandas },
           plan_def: getPlanDefinition(t.plano),
         };
@@ -163,7 +171,7 @@ export class PlatformService {
       .getRawOne<{ total: string }>();
 
     return {
-      tenant,
+      tenant: sanitizeTenant(tenant),
       plan_def: getPlanDefinition(tenant.plano),
       users,
       events,
@@ -249,7 +257,7 @@ export class PlatformService {
     });
 
     return {
-      tenant,
+      tenant: sanitizeTenant(tenant),
       admin: {
         id: admin.id,
         email: admin.email,
@@ -285,7 +293,7 @@ export class PlatformService {
       de: prev,
       para: plano,
     });
-    return tenant;
+    return sanitizeTenant(tenant);
   }
 
   async setStatus(
@@ -303,11 +311,240 @@ export class PlatformService {
         .join('\n');
     }
     await this.tenantsRepo.save(tenant);
+    if (
+      status === TenantStatus.SUSPENDED ||
+      status === TenantStatus.CANCELLED
+    ) {
+      await this.setCompanyUsersActive(id, false);
+    } else if (
+      status === TenantStatus.ACTIVE ||
+      status === TenantStatus.TRIAL
+    ) {
+      await this.setCompanyUsersActive(id, true);
+    }
     await this.audit(id, actorUserId, 'empresa.status_alterado', {
       de: prev,
       para: status,
     });
-    return tenant;
+    return sanitizeTenant(tenant);
+  }
+
+  async deactivateCompany(id: string, actorUserId?: string, notas?: string) {
+    return this.setStatus(id, TenantStatus.SUSPENDED, actorUserId, notas);
+  }
+
+  async activateCompany(id: string, actorUserId?: string) {
+    const tenant = await this.requireTenant(id);
+    const next =
+      tenant.trialAte && tenant.trialAte > new Date()
+        ? TenantStatus.TRIAL
+        : TenantStatus.ACTIVE;
+    return this.setStatus(id, next, actorUserId);
+  }
+
+  async deleteCompany(id: string, confirmacao: string, actorUserId?: string) {
+    const tenant = await this.requireTenant(id);
+    const typed = confirmacao.trim().toLowerCase();
+    if (typed !== tenant.slug.toLowerCase() && typed !== tenant.nome.trim().toLowerCase()) {
+      throw new BadRequestException(
+        'Para excluir, digite o slug ou o nome da empresa',
+      );
+    }
+
+    const snapshot = { id: tenant.id, nome: tenant.nome, slug: tenant.slug };
+
+    await this.dataSource.transaction(async (manager) => {
+      const run = async (sql: string, params: unknown[] = [id]) => {
+        await manager.query(sql, params);
+      };
+
+      await run(
+        `DELETE FROM comanda_payments WHERE comanda_id IN (SELECT id FROM comandas WHERE tenant_id = $1)`,
+      );
+      await run(
+        `DELETE FROM comanda_items WHERE comanda_id IN (SELECT id FROM comandas WHERE tenant_id = $1)`,
+      );
+      await run(`DELETE FROM payment_intents WHERE tenant_id = $1`);
+      await run(`DELETE FROM exit_releases WHERE tenant_id = $1`);
+      await run(`DELETE FROM comandas WHERE tenant_id = $1`);
+      await run(`DELETE FROM nfce_documents WHERE tenant_id = $1`);
+      await run(
+        `DELETE FROM transactions WHERE order_id IN (SELECT id FROM orders WHERE tenant_id = $1) OR card_id IN (SELECT id FROM cards WHERE tenant_id = $1)`,
+      );
+      await run(
+        `DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE tenant_id = $1)`,
+      );
+      await run(`DELETE FROM orders WHERE tenant_id = $1`);
+      await run(
+        `DELETE FROM recharges WHERE card_id IN (SELECT id FROM cards WHERE tenant_id = $1)`,
+      );
+      await run(
+        `DELETE FROM saldo_reserves WHERE card_id IN (SELECT id FROM cards WHERE tenant_id = $1)`,
+      );
+      await run(
+        `DELETE FROM cash_movements WHERE cash_session_id IN (SELECT id FROM cash_sessions WHERE tenant_id = $1)`,
+      );
+      await run(`DELETE FROM cash_sessions WHERE tenant_id = $1`);
+      await run(
+        `DELETE FROM sessions WHERE pdv_id IN (SELECT id FROM pdv_terminals WHERE tenant_id = $1)`,
+      );
+      await run(`DELETE FROM cards WHERE tenant_id = $1`);
+      await run(`DELETE FROM customers WHERE tenant_id = $1`);
+      await run(`DELETE FROM promotions WHERE tenant_id = $1`);
+      await run(`DELETE FROM products WHERE tenant_id = $1`);
+      await run(`DELETE FROM product_categories WHERE tenant_id = $1`);
+      await run(`DELETE FROM printers WHERE tenant_id = $1`);
+      await run(`DELETE FROM pdv_terminals WHERE tenant_id = $1`);
+      await run(`DELETE FROM events WHERE tenant_id = $1`);
+      await run(`DELETE FROM api_integrations WHERE tenant_id = $1`);
+      await run(`DELETE FROM sync_queue WHERE tenant_id = $1`);
+      await run(`DELETE FROM subscription_invoices WHERE tenant_id = $1`);
+      await run(
+        `DELETE FROM refresh_tokens WHERE user_id IN (SELECT id FROM users WHERE tenant_id = $1)`,
+      );
+      await run(`DELETE FROM users WHERE tenant_id = $1`);
+      await run(`UPDATE audit_logs SET tenant_id = NULL WHERE tenant_id = $1`);
+      await run(`DELETE FROM tenants WHERE id = $1`);
+    });
+
+    await this.audit(null, actorUserId, 'empresa.excluida', snapshot);
+    return { ok: true, empresa: snapshot };
+  }
+
+  async currentPlatformUser(userId: string) {
+    const user = await this.usersRepo.findOne({ where: { id: userId } });
+    if (!user) throw new NotFoundException('Usuário não encontrado');
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+    };
+  }
+
+  async updatePlatformCredentials(
+    userId: string,
+    dto: {
+      current_password: string;
+      email?: string;
+      name?: string;
+      new_password?: string;
+    },
+  ) {
+    const user = await this.usersRepo.findOne({ where: { id: userId } });
+    if (!user) throw new NotFoundException('Usuário não encontrado');
+    const valid = await bcrypt.compare(dto.current_password, user.password);
+    if (!valid) {
+      throw new UnauthorizedException('Senha atual inválida');
+    }
+
+    const nextEmail = dto.email?.trim().toLowerCase();
+    const emailChanged = Boolean(
+      nextEmail && nextEmail !== user.email.toLowerCase(),
+    );
+    if (emailChanged && nextEmail) {
+      const exists = await this.usersRepo
+        .createQueryBuilder('u')
+        .where('LOWER(u.email) = :email', { email: nextEmail })
+        .andWhere('u.id <> :id', { id: user.id })
+        .getOne();
+      if (exists) throw new ConflictException('E-mail já cadastrado');
+      user.email = nextEmail;
+    }
+    if (dto.name?.trim()) user.name = dto.name.trim();
+    if (dto.new_password) {
+      user.password = await bcrypt.hash(dto.new_password, 10);
+    }
+    if (!emailChanged && !dto.name?.trim() && !dto.new_password) {
+      throw new BadRequestException('Informe o novo e-mail, nome ou senha');
+    }
+
+    await this.usersRepo.save(user);
+    if (dto.new_password || emailChanged) {
+      await this.refreshRepo.update(
+        { userId: user.id, revokedAt: IsNull() },
+        { revokedAt: new Date() },
+      );
+    }
+    await this.audit(null, user.id, 'plataforma.credenciais_alteradas', {
+      email: user.email,
+    });
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      reauth: Boolean(dto.new_password || emailChanged),
+    };
+  }
+
+  async updateCompanyUserCredentials(
+    tenantId: string,
+    userId: string,
+    dto: { email?: string; name?: string; password?: string },
+    actorUserId?: string,
+  ) {
+    await this.requireTenant(tenantId);
+    const user = await this.usersRepo.findOne({
+      where: { id: userId, tenantId },
+    });
+    if (!user) throw new NotFoundException('Usuário da empresa não encontrado');
+    if (
+      user.role === UserRole.SUPER_ADMIN ||
+      user.role === UserRole.PLATFORM_ADMIN
+    ) {
+      throw new BadRequestException('Usuário protegido');
+    }
+
+    const nextEmail = dto.email?.trim().toLowerCase();
+    const emailChanged = Boolean(
+      nextEmail && nextEmail !== user.email.toLowerCase(),
+    );
+    if (emailChanged && nextEmail) {
+      const exists = await this.usersRepo
+        .createQueryBuilder('u')
+        .where('LOWER(u.email) = :email', { email: nextEmail })
+        .andWhere('u.id <> :id', { id: user.id })
+        .getOne();
+      if (exists) throw new ConflictException('E-mail já cadastrado');
+      user.email = nextEmail;
+    }
+    if (dto.name?.trim()) user.name = dto.name.trim();
+    if (dto.password) user.password = await bcrypt.hash(dto.password, 10);
+    if (!emailChanged && !dto.name?.trim() && !dto.password) {
+      throw new BadRequestException('Informe o novo e-mail, nome ou senha');
+    }
+
+    await this.usersRepo.save(user);
+    if (dto.password || emailChanged) {
+      await this.refreshRepo.update(
+        { userId: user.id, revokedAt: IsNull() },
+        { revokedAt: new Date() },
+      );
+    }
+    await this.audit(tenantId, actorUserId, 'empresa.credenciais_alteradas', {
+      user_id: user.id,
+      email: user.email,
+    });
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      ativo: user.ativo,
+    };
+  }
+
+  private async setCompanyUsersActive(tenantId: string, ativo: boolean) {
+    const users = await this.usersRepo.find({ where: { tenantId } });
+    if (users.length === 0) return;
+    await this.usersRepo.update({ tenantId }, { ativo });
+    if (!ativo) {
+      await this.refreshRepo.update(
+        { userId: In(users.map((u) => u.id)), revokedAt: IsNull() },
+        { revokedAt: new Date() },
+      );
+    }
   }
 
   async updateCompany(
@@ -352,7 +589,7 @@ export class PlatformService {
       tenant.valorMensal = patch.valor_mensal;
     await this.tenantsRepo.save(tenant);
     await this.audit(id, actorUserId, 'empresa.atualizada', patch);
-    return tenant;
+    return sanitizeTenant(tenant);
   }
 
   async createInvoice(

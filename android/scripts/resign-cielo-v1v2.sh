@@ -63,15 +63,15 @@ if [[ "$V1" -lt 1 || "$V2" -lt 1 ]]; then
   exit 1
 fi
 
-mkdir -p "$REPO/apks"
-cp -f "$SIGNED" "$REPO/apks/PDV-Cielo.apk"
+mkdir -p "$REPO/apks/cielo"
+cp -f "$SIGNED" "$REPO/apks/cielo/PDV-Cielo.apk"
 VN=$("$BUILD_TOOLS/aapt" dump badging "$SIGNED" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
 VC=$("$BUILD_TOOLS/aapt" dump badging "$SIGNED" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" | head -1)
-cp -f "$SIGNED" "$REPO/apks/PDV-Cielo-${VN}.apk"
+cp -f "$SIGNED" "$REPO/apks/cielo/PDV-Cielo-${VN}.apk"
 keytool -exportcert -rfc \
   -keystore "$KS" -alias "$keyAlias" -storepass "$storePassword" \
-  -file "$REPO/apks/PDV-Cielo-upload-cert.pem" >/dev/null
-echo "OK: apks/PDV-Cielo.apk (versionCode=$VC versionName=$VN)"
-echo "OK: apks/PDV-Cielo-upload-cert.pem"
+  -file "$REPO/apks/cielo/PDV-Cielo-upload-cert.pem" >/dev/null
+echo "OK: apks/cielo/PDV-Cielo.apk (versionCode=$VC versionName=$VN)"
+echo "OK: apks/cielo/PDV-Cielo-upload-cert.pem"
 unzip -l "$SIGNED" | grep -E 'META-INF/.*\.(RSA|SF|MF)$'
 echo "Assinatura: v1 + v2"

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PDV Cashless</string>
+    <string name="login_terminal">Smart POS · cartão NFC, QR, CPF ou venda avulsa</string>
+    <string name="hint_activation">Ativação do terminal (não obrigatória)</string>
+    <string name="btn_fale_conosco">Fale Conosco</string>
+</resources>

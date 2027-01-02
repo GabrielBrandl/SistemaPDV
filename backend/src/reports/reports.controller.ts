@@ -1,14 +1,19 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { ReportsService } from './reports.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import {
+  PermissionsGuard,
+  RequirePermission,
+} from '../common/guards/permissions.guard';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
 
 @Controller('reports')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class ReportsController {
   constructor(private readonly reportsService: ReportsService) {}
 
   @Get('sales')
+  @RequirePermission('reports.view')
   sales(
     @TenantId() tenantId: string,
     @Query('event_id') eventId?: string,
@@ -19,6 +24,7 @@ export class ReportsController {
   }
 
   @Get('products')
+  @RequirePermission('reports.view')
   products(
     @TenantId() tenantId: string,
     @Query('event_id') eventId: string,

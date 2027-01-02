@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -21,6 +22,8 @@ import { CardsService } from '../cards/cards.service';
 import { IntegrationsService } from '../integrations/integrations.service';
 import { PromotionsService } from '../promotions/promotions.service';
 import { EventsService } from '../events/events.service';
+import { can } from '../shared/permissions';
+import { AuditService } from '../audit/audit.service';
 import {
   AddComandaItemsDto,
   CloseComandaDto,
@@ -29,6 +32,7 @@ import {
   OpenWalkInDto,
   PayComandaDto,
 } from './dto/comanda.dto';
+import { isVirtualVisitUid, qrPayload } from '../common/visit-media';
 
 @Injectable()
 export class ComandasService {
@@ -42,6 +46,7 @@ export class ComandasService {
     private readonly integrations: IntegrationsService,
     private readonly promotions: PromotionsService,
     private readonly eventsService: EventsService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -73,18 +78,29 @@ export class ComandasService {
     return (last?.numero ?? 0) + 1;
   }
 
+  private modalidadeOf(comanda: Comanda): 'avulsa' | 'cpf' | 'qr' | 'pulseira' {
+    if (!comanda.cardId && !comanda.customerId) return 'avulsa';
+    if (isVirtualVisitUid(comanda.card?.uidNfc)) return 'cpf';
+    if (comanda.cardId) return 'pulseira';
+    return 'cpf';
+  }
+
   private serialize(comanda: Comanda) {
     const totalPago = Number(comanda.totalPago);
     const total = Number(comanda.total);
+    const modalidade = this.modalidadeOf(comanda);
+    const token = comanda.cardToken ?? comanda.card?.sessionToken ?? null;
     return {
       id: comanda.id,
       numero: comanda.numero,
       status: comanda.status,
       card_id: comanda.cardId,
       card_uid: comanda.card?.uidNfc ?? null,
-      card_token: comanda.cardToken ?? comanda.card?.sessionToken ?? null,
+      card_token: token,
+      qr_code: token ? qrPayload(token) : null,
       customer_id: comanda.customerId ?? comanda.card?.customerId ?? null,
-      modalidade: comanda.cardId ? 'pulseira' : comanda.customerId ? 'cpf' : 'avulsa',
+      modalidade,
+      exige_saida: modalidade !== 'avulsa',
       cliente_nome:
         comanda.card?.clienteNome ??
         comanda.customer?.nome ??
@@ -439,6 +455,51 @@ export class ComandasService {
     return result;
   }
 
+  async updateItemQty(
+    tenantId: string,
+    comandaId: string,
+    itemId: string,
+    qtd: number,
+  ) {
+    const nextQty = Math.floor(Number(qtd));
+    if (!Number.isFinite(nextQty) || nextQty < 0) {
+      throw new BadRequestException('Quantidade inválida');
+    }
+    if (nextQty === 0) {
+      return this.removeItem(tenantId, comandaId, itemId);
+    }
+
+    await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
+      if (comanda.status !== ComandaStatus.OPEN) {
+        throw new BadRequestException('Comanda não está aberta');
+      }
+      const item = await manager.findOne(ComandaItem, {
+        where: { id: itemId, comandaId },
+      });
+      if (!item) throw new NotFoundException('Item não encontrado');
+
+      const product = await manager.findOne(Product, {
+        where: { id: item.produtoId, tenantId },
+      });
+      if (product) {
+        const quote = await this.promotions.quoteLine(
+          tenantId,
+          product,
+          nextQty,
+          manager,
+        );
+        item.precoUnit = quote.precoUnit;
+        item.total = quote.total;
+      } else {
+        item.total = Number(item.precoUnit) * nextQty;
+      }
+      item.qtd = nextQty;
+      await manager.save(item);
+      await this.recalcTotals(comanda, manager);
+    });
+    return this.findOne(tenantId, comandaId);
+  }
+
   async removeItem(tenantId: string, comandaId: string, itemId: string) {
     await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
       if (comanda.status !== ComandaStatus.OPEN) {
@@ -468,8 +529,14 @@ export class ComandasService {
   }
 
   /** Solicita fechamento — comanda fica pendente de pagamento e não aceita mais itens */
-  async close(tenantId: string, comandaId: string, dto: CloseComandaDto, operadorId?: string) {
-    await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
+  async close(
+    tenantId: string,
+    comandaId: string,
+    dto: CloseComandaDto,
+    operadorId?: string,
+    actorRole?: string,
+  ) {
+    const descontoAnterior = await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
       if (comanda.status !== ComandaStatus.OPEN) {
         throw new BadRequestException('Comanda já foi fechada ou paga');
       }
@@ -480,14 +547,40 @@ export class ComandasService {
         throw new BadRequestException('Comanda sem itens');
       }
 
-      comanda.desconto = dto.desconto ?? Number(comanda.desconto);
+      const descontoAtual = Number(comanda.desconto);
+      const mudouDesconto =
+        dto.desconto != null && Number(dto.desconto) !== descontoAtual;
+      if (mudouDesconto) {
+        if (!can(actorRole, 'refund.approve')) {
+          throw new ForbiddenException('Desconto exige aprovação de supervisor');
+        }
+        if (Number(dto.desconto) > Number(comanda.subtotal)) {
+          throw new BadRequestException('Desconto não pode ser maior que o subtotal');
+        }
+      }
+
+      comanda.desconto = dto.desconto ?? descontoAtual;
       comanda.total = Math.max(0, Number(comanda.subtotal) - Number(comanda.desconto));
       comanda.status = ComandaStatus.PENDING_PAYMENT;
       comanda.fechadaEm = new Date();
       comanda.fechadaPor = operadorId ?? null;
       comanda.observacao = dto.observacao ?? comanda.observacao;
       await manager.save(comanda);
+      return mudouDesconto ? descontoAtual : null;
     });
+
+    // Fora da trava: a auditoria usa outra conexão
+    if (descontoAnterior !== null) {
+      await this.audit.log({
+        tenantId,
+        actorUserId: operadorId,
+        acao: 'comanda.desconto',
+        entidadeTipo: 'comanda',
+        entidadeId: comandaId,
+        antes: { desconto: descontoAnterior },
+        depois: { desconto: Number(dto.desconto) },
+      });
+    }
 
     const result = await this.findOne(tenantId, comandaId);
     await this.integrations.emitEvent(tenantId, 'comanda.closed', {
@@ -516,8 +609,14 @@ export class ComandasService {
   }
 
   /** Pagamento — só libera o cartão para nova comanda após quitação total */
-  async pay(tenantId: string, comandaId: string, dto: PayComandaDto, operadorId?: string) {
-    const jaQuitada = await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
+  async pay(
+    tenantId: string,
+    comandaId: string,
+    dto: PayComandaDto,
+    operadorId?: string,
+    opts?: { fromIntent?: boolean; actorRole?: string },
+  ) {
+    const desfecho = await this.withLockedComanda(tenantId, comandaId, async (comanda, manager) => {
       if (
         comanda.status !== ComandaStatus.PENDING_PAYMENT &&
         comanda.status !== ComandaStatus.OPEN
@@ -550,7 +649,13 @@ export class ComandasService {
       const jaPago = pagosAnteriores.reduce((s, p) => s + Number(p.valor), 0);
       const total = Number(comanda.total);
       const restanteAntes = Number((total - jaPago).toFixed(2));
-      const somaPagamentos = dto.pagamentos.reduce((s, p) => s + Number(p.valor), 0);
+      const pagamentosNovos = dto.pagamentos.filter((pag) => {
+        if (!pag.referencia_externa) return true;
+        return !pagosAnteriores.some(
+          (p) => p.referenciaExterna === pag.referencia_externa,
+        );
+      });
+      const somaPagamentos = pagamentosNovos.reduce((s, p) => s + Number(p.valor), 0);
 
       if (restanteAntes <= 0) {
         await manager.update(
@@ -558,8 +663,10 @@ export class ComandasService {
           { id: comanda.id },
           { totalPago: total, status: ComandaStatus.PAID, pagaEm: new Date() },
         );
-        return true;
+        return 'ja_quitada' as const;
       }
+
+      if (!pagamentosNovos.length) return 'repetido' as const;
 
       if (somaPagamentos <= 0) {
         throw new BadRequestException('Informe ao menos um pagamento');
@@ -570,7 +677,25 @@ export class ComandasService {
         );
       }
 
-      for (const pag of dto.pagamentos) {
+      const electronic = new Set([
+        PaymentMethod.PIX,
+        PaymentMethod.CREDITO,
+        PaymentMethod.DEBITO,
+      ]);
+      if (!opts?.fromIntent) {
+        for (const pag of pagamentosNovos) {
+          if (electronic.has(pag.forma)) {
+            throw new BadRequestException(
+              'PIX e cartão devem ser confirmados pelo fluxo da maquininha',
+            );
+          }
+          if (pag.forma === PaymentMethod.CORTESIA && !can(opts?.actorRole, 'refund.approve')) {
+            throw new ForbiddenException('Cortesia exige aprovação de supervisor');
+          }
+        }
+      }
+
+      for (const pag of pagamentosNovos) {
         if (pag.forma === PaymentMethod.SALDO_PULSEIRA) {
           // Sem esta checagem, o id nulo é ignorado no filtro e viria outro cartão
           if (!comanda.cardId) {
@@ -608,7 +733,7 @@ export class ComandasService {
         }
       }
 
-      for (const pag of dto.pagamentos) {
+      for (const pag of pagamentosNovos) {
         await manager.save(
           this.paymentsRepo.create({
             comandaId: comanda.id,
@@ -634,17 +759,22 @@ export class ComandasService {
           pagaEm: pagoTotal ? new Date() : null,
         },
       );
-      return false;
+      return 'registrado' as const;
     });
 
     const result = await this.findOne(tenantId, comandaId);
-    if (jaQuitada) {
+    if (desfecho === 'repetido') return result;
+
+    const visitaVirtual = isVirtualVisitUid(result.card_uid);
+    if (desfecho === 'ja_quitada') {
       return {
         ...result,
         liberado_para_nova_comanda: true,
-        mensagem: result.card_id
-          ? 'Comanda já estava quitada. Cartão liberado para nova comanda.'
-          : 'Venda avulsa já estava paga.',
+        mensagem: !result.card_id
+          ? 'Venda avulsa já estava paga.'
+          : visitaVirtual
+            ? 'Comanda já estava quitada. Encerre a visita na saída.'
+            : 'Comanda já estava quitada. Cartão liberado para nova comanda.',
       };
     }
     try {
@@ -672,9 +802,11 @@ export class ComandasService {
       liberado_para_nova_comanda: result.status === 'paid',
       mensagem:
         result.status === 'paid'
-          ? result.card_id
-            ? 'Comanda paga. Cartão liberado para nova comanda.'
-            : 'Venda avulsa paga.'
+          ? !result.card_id
+            ? 'Venda avulsa paga.'
+            : visitaVirtual
+              ? 'Comanda paga. Encerre a visita na saída com CPF ou QR Code.'
+              : 'Comanda paga. Cartão liberado para nova comanda.'
           : `Pagamento parcial registrado. Restante: R$ ${result.restante.toFixed(2)}`,
     };
   }

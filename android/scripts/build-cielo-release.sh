@@ -64,6 +64,6 @@ chmod +x "$ROOT/scripts/resign-cielo-v1v2.sh"
 
 echo ""
 echo "APK pronto para a Cielo Store:"
-echo "  $REPO/apks/PDV-Cielo.apk"
+echo "  $REPO/apks/cielo/PDV-Cielo.apk"
 echo "  package: br.com.pyrou.sistemapdv.cielo"
 echo "  Assinatura: v1 + v2"

@@ -4,6 +4,8 @@ import { Link } from 'react-router-dom';
 import { CheckCircle2, CreditCard, Nfc, QrCode, Search, UserPlus, Watch } from 'lucide-react';
 import api from '../services/api';
 import { useAuthStore } from '../store/auth';
+import { hasCamera } from '../shared/device';
+import { QrScanner } from '../components/QrScanner';
 
 type IdentMethod = 'cpf' | 'cartao' | 'nfc' | 'pulseira' | 'qrcode';
 
@@ -12,7 +14,7 @@ const METHODS: { id: IdentMethod; label: string; hint: string }[] = [
   { id: 'cartao', label: 'Cartão', hint: 'Digite o UID do cartão' },
   { id: 'nfc', label: 'NFC', hint: 'Aproxime o cartão ou a pulseira' },
   { id: 'pulseira', label: 'Pulseira', hint: 'Digite o UID da pulseira' },
-  { id: 'qrcode', label: 'QR Code', hint: 'Cole ou leia o QR da visita' },
+  { id: 'qrcode', label: 'QR Code', hint: 'Leia o QR gerado na entrada' },
 ];
 
 function onlyDigits(v: string) {
@@ -51,7 +53,13 @@ type BindResult = {
   origem: string;
   mensagem: string;
   cliente: { nome: string; cpf: string; telefone: string };
-  cartao: { uid: string; session_token: string; qr_code?: string | null } | null;
+  cartao: {
+    uid: string;
+    session_token: string;
+    qr_code?: string | null;
+    midia?: string | null;
+  } | null;
+  qr_code?: string | null;
   comanda: { id: string; numero: number };
 };
 
@@ -75,6 +83,8 @@ export function CadastroPage() {
   const [result, setResult] = useState<BindResult | null>(null);
   const [error, setError] = useState('');
   const [nfcOn, setNfcOn] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const cameraAvailable = hasCamera();
 
   const activeBind = method === 'cpf' ? bindMethod : method;
 
@@ -248,7 +258,7 @@ export function CadastroPage() {
         <div>
           <h2 className="text-2xl font-bold">Cadastro / Check-in</h2>
           <p className="text-slate-400 text-sm mt-1">
-            Identifique o cliente por cartão, NFC, pulseira, QR Code ou CPF
+            Na entrada: vincule cartão/pulseira NFC, identifique por CPF ou leia o QR gerado
           </p>
         </div>
         <Link to="/pos" className="text-sm text-amber-400 hover:text-amber-300">
@@ -274,21 +284,30 @@ export function CadastroPage() {
             <p>
               <span className="text-slate-400">CPF:</span> {formatCpf(result.cliente.cpf)}
             </p>
-            {result.cartao ? (
-              <>
-                <p>
-                  <span className="text-slate-400">Cartão:</span>{' '}
-                  <span className="font-mono">{result.cartao.uid}</span>
-                </p>
-                <p className="break-all">
-                  <span className="text-slate-400">Token:</span>{' '}
-                  <span className="font-mono text-xs">{result.cartao.session_token}</span>
-                </p>
-              </>
+            {result.cartao?.midia === 'nfc' ? (
+              <p>
+                <span className="text-slate-400">NFC:</span>{' '}
+                <span className="font-mono">{result.cartao.uid}</span>
+              </p>
             ) : (
               <p>
-                <span className="text-slate-400">Identificação:</span> só CPF
+                <span className="text-slate-400">Identificação:</span> CPF / QR da visita
               </p>
+            )}
+            {(result.qr_code || result.cartao?.qr_code) && (
+              <div className="pt-2">
+                <p className="text-slate-400 mb-2">QR Code da visita — use nas vendas e na saída</p>
+                <img
+                  src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
+                    result.qr_code || result.cartao?.qr_code || '',
+                  )}`}
+                  alt="QR Code da visita"
+                  className="mx-auto rounded-xl bg-white p-3"
+                />
+                <p className="mt-2 break-all font-mono text-xs text-slate-300">
+                  {result.qr_code || result.cartao?.qr_code}
+                </p>
+              </div>
             )}
           </div>
           <div className="flex gap-2">
@@ -350,7 +369,7 @@ export function CadastroPage() {
                     }
                     placeholder={
                       method === 'qrcode'
-                        ? 'PDVQR:... ou UID impresso'
+                        ? 'PDVQR:... gerado na entrada'
                         : 'Aproxime ou digite o UID'
                     }
                     className="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 font-mono"
@@ -373,10 +392,15 @@ export function CadastroPage() {
                       )}
                     </button>
                   )}
-                  {method === 'qrcode' && (
-                    <span className="inline-flex items-center rounded-xl bg-slate-800 px-3">
+                  {method === 'qrcode' && cameraAvailable && (
+                    <button
+                      type="button"
+                      onClick={() => setScanOpen(true)}
+                      className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-3 font-semibold text-white"
+                    >
                       <QrCode size={18} />
-                    </span>
+                      Ler
+                    </button>
                   )}
                 </div>
                 <button
@@ -440,7 +464,7 @@ export function CadastroPage() {
                 {lookup.encontrado
                   ? `Cliente encontrado: ${lookup.cliente?.nome}. Confirme para abrir a comanda.`
                   : method === 'cpf'
-                    ? 'CPF novo — preencha nome e telefone. Cartão, pulseira ou QR são opcionais.'
+                    ? 'CPF novo — preencha nome e telefone. Cartão ou pulseira NFC é opcional; o QR da visita é gerado automaticamente.'
                     : 'Mídia sem cliente. Informe o CPF, nome e telefone para cadastrar.'}
               </div>
             )}
@@ -473,16 +497,15 @@ export function CadastroPage() {
                 {method === 'cpf' && (
                   <div>
                     <label className="text-xs text-slate-400">
-                      Vincular cartão, pulseira ou QR (opcional)
+                      Vincular cartão ou pulseira NFC (opcional). O QR da visita é gerado na entrada.
                     </label>
                     <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
                       {(
                         [
-                          ['cpf', 'Só CPF'],
+                          ['cpf', 'CPF + QR'],
                           ['cartao', 'Cartão'],
                           ['nfc', 'NFC'],
                           ['pulseira', 'Pulseira'],
-                          ['qrcode', 'QR Code'],
                         ] as const
                       ).map(([id, label]) => (
                         <button
@@ -524,16 +547,6 @@ export function CadastroPage() {
                         </button>
                       </div>
                     )}
-                    {bindMethod === 'qrcode' && (
-                      <input
-                        id="cadastro-bind-qr"
-                        aria-label="QR Code da visita"
-                        value={qr}
-                        onChange={(e) => setQr(e.target.value)}
-                        className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 font-mono"
-                        placeholder="PDVQR:... ou UID impresso"
-                      />
-                    )}
                   </div>
                 )}
 
@@ -566,6 +579,15 @@ export function CadastroPage() {
           )}
         </div>
       )}
+      <QrScanner
+        open={scanOpen}
+        onClose={() => setScanOpen(false)}
+        onDetect={(value) => {
+          setScanOpen(false);
+          setQr(value);
+          setLookup(null);
+        }}
+      />
     </div>
   );
 }

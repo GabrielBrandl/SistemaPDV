@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, LogIn, Plus, Search, X } from 'lucide-react';
+import { Eye, LogIn, PauseCircle, PlayCircle, Plus, Search, Trash2, X } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import { useAuthStore } from '../store/auth';
@@ -45,6 +45,7 @@ export function TenantsPage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [formError, setFormError] = useState('');
+  const [actionError, setActionError] = useState('');
 
   useEffect(() => {
     if (searchParams.get('nova') === '1') {
@@ -72,6 +73,46 @@ export function TenantsPage() {
           },
         })
       ).data as CompanyListItem[],
+  });
+
+  const deactivateMutation = useMutation({
+    mutationFn: async (id: string) =>
+      (await api.post(`/platform/companies/${id}/deactivate`, {})).data,
+    onSuccess: () => {
+      setActionError('');
+      queryClient.invalidateQueries({ queryKey: ['platform-companies'] });
+      queryClient.invalidateQueries({ queryKey: ['platform-overview'] });
+    },
+    onError: (err) =>
+      setActionError(apiErrorMessage(err, 'Falha ao desativar empresa')),
+  });
+
+  const activateMutation = useMutation({
+    mutationFn: async (id: string) =>
+      (await api.post(`/platform/companies/${id}/activate`)).data,
+    onSuccess: () => {
+      setActionError('');
+      queryClient.invalidateQueries({ queryKey: ['platform-companies'] });
+      queryClient.invalidateQueries({ queryKey: ['platform-overview'] });
+    },
+    onError: (err) =>
+      setActionError(apiErrorMessage(err, 'Falha ao reativar empresa')),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (company: CompanyListItem) =>
+      (
+        await api.delete(`/platform/companies/${company.id}`, {
+          data: { confirmacao: company.slug },
+        })
+      ).data,
+    onSuccess: () => {
+      setActionError('');
+      queryClient.invalidateQueries({ queryKey: ['platform-companies'] });
+      queryClient.invalidateQueries({ queryKey: ['platform-overview'] });
+    },
+    onError: (err) =>
+      setActionError(apiErrorMessage(err, 'Falha ao excluir empresa')),
   });
 
   const createMutation = useMutation({
@@ -116,6 +157,31 @@ export function TenantsPage() {
     createMutation.mutate();
   }
 
+  function isInactive(statusValue: string) {
+    return statusValue === 'suspended' || statusValue === 'cancelled';
+  }
+
+  function confirmDeactivate(company: CompanyListItem) {
+    if (
+      window.confirm(
+        `Desativar ${company.nome}? Os usuários desta empresa não conseguirão entrar.`,
+      )
+    ) {
+      deactivateMutation.mutate(company.id);
+    }
+  }
+
+  function confirmDelete(company: CompanyListItem) {
+    const typed = window.prompt(
+      `Para excluir ${company.nome}, digite o slug ${company.slug}`,
+    );
+    if ((typed || '').trim().toLowerCase() === company.slug.toLowerCase()) {
+      deleteMutation.mutate(company);
+    } else if (typed !== null) {
+      setActionError('Slug de confirmação não confere');
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -134,6 +200,12 @@ export function TenantsPage() {
           Cadastrar empresa
         </button>
       </div>
+
+      {actionError && (
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-300">
+          {actionError}
+        </div>
+      )}
 
       <div className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900 p-4 md:flex-row md:items-end">
         <label className="min-w-0 flex-1 text-sm text-slate-300">
@@ -216,7 +288,7 @@ export function TenantsPage() {
               {c.metrics.usuarios}u / {c.metrics.eventos}e /{' '}
               {c.metrics.terminais}t · trial {formatDate(c.trialAte)}
             </p>
-            <div className="mt-3 flex gap-3">
+            <div className="mt-3 flex flex-wrap gap-3">
               <Link
                 to={`/platform/empresas/${c.id}`}
                 className="text-sm text-amber-400"
@@ -229,6 +301,30 @@ export function TenantsPage() {
                 className="text-sm text-sky-400"
               >
                 Entrar no tenant
+              </button>
+              {isInactive(c.status) ? (
+                <button
+                  type="button"
+                  onClick={() => activateMutation.mutate(c.id)}
+                  className="text-sm text-emerald-400"
+                >
+                  Reativar
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => confirmDeactivate(c)}
+                  className="text-sm text-amber-300"
+                >
+                  Desativar
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => confirmDelete(c)}
+                className="text-sm text-red-400"
+              >
+                Excluir
               </button>
             </div>
           </article>
@@ -297,6 +393,33 @@ export function TenantsPage() {
                           title="Entrar no tenant"
                         >
                           <LogIn size={16} />
+                        </button>
+                        {isInactive(c.status) ? (
+                          <button
+                            type="button"
+                            onClick={() => activateMutation.mutate(c.id)}
+                            className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-emerald-300"
+                            title="Reativar"
+                          >
+                            <PlayCircle size={16} />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => confirmDeactivate(c)}
+                            className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-amber-300"
+                            title="Desativar"
+                          >
+                            <PauseCircle size={16} />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => confirmDelete(c)}
+                          className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-red-300"
+                          title="Excluir"
+                        >
+                          <Trash2 size={16} />
                         </button>
                       </div>
                     </td>

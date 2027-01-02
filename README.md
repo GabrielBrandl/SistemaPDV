@@ -78,11 +78,12 @@ APIs admin: `GET /admin/overview`, `GET /admin/comandas`
 
 ## Estratégia de hardware
 
-O PDV roda **na maquininha** (app Android nativo). Três adquirentes:
+O PDV roda **na maquininha** (app Android nativo). Adquirentes:
 
 | Maquininha | Flavor Android | Integração | Guia |
 |------------|----------------|------------|------|
 | Cielo Smart (LIO / DX) | `cielo` | Deep Link `lio://payment` | `docs/INSTALACAO_MAQUININHA_CIELO.md` |
+| Getnet Get Smart | `getnet` | Deep Link `getnet://pagamento/v3/payment` + NFC | `docs/INSTALACAO_MAQUININHA_GETNET.md` |
 | Mercado Pago Point | `mercadopago` | Order API `/v1/orders` + app Point | `docs/INSTALACAO_MAQUININHA_MERCADOPAGO.md` |
 | PagBank SmartPOS | `pagbank` | PlugPag | `docs/INSTALACAO_MAQUININHA_PAGBANK.md` |
 
@@ -132,9 +133,9 @@ Header opcional para super admin: `X-Tenant-Id`
 - Consulta de documentos fiscais
 
 ### Android (SmartPOS)
-- Flavors `demo`, `pagbank`, `cielo`, `mercadopago`
-- NFC da pulseira + cardápio em botões grandes
-- Cielo Deep Link, Point API/intent, PlugPag PagBank
+- Flavors `demo`, `pagbank`, `cielo`, `mercadopago`, `getnet`
+- NFC do cartão + QR + CPF + venda avulsa + cardápio em botões grandes
+- Cielo Deep Link, Getnet Deep Link v3, Point API/intent, PlugPag PagBank
 
 ## Endpoints Principais
 
@@ -153,7 +154,7 @@ Header opcional para super admin: `X-Tenant-Id`
 
 Cielo e Mercado Pago **não instalam o site** no terminal. É o APK nativo + credenciais do portal:
 
-- **Cielo Store:** enviar `apks/PDV-Cielo.apk` (flavor `cielo`, package `br.com.pyrou.pdvcashless.cielo`)
+- **Cielo Store:** enviar `apks/cielo/PDV-Cielo.apk` (flavor `cielo`, package `br.com.pyrou.pdvcashless.cielo`)
   - Build: `android/scripts/build-cielo-release.sh`
   - Credenciais: `CIELO_CLIENT_ID` + `CIELO_ACCESS_TOKEN` no build
 - Mercado Pago: `MERCADOPAGO_ACCESS_TOKEN` + `MERCADOPAGO_TERMINAL_ID` (Suas integrações)

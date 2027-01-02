@@ -99,6 +99,7 @@ descreve('Cobrança dupla', () => {
         ds.getRepository(Product),
       ),
       { findOne: () => Promise.resolve({ id: eventId }) } as never,
+      stub,
     );
     orders = new OrdersService(
       ds.getRepository(Order),
@@ -357,6 +358,61 @@ descreve('Cobrança dupla', () => {
     const c = await comandas.findOne(tenantId, comanda.id);
     expect(c.status).toBe(ComandaStatus.PAID);
     expect(c.total_pago).toBe(30);
+    expect(c.pagamentos).toHaveLength(1);
+  });
+
+  it('muda a quantidade em paralelo sem perder o total nem reabrir comanda paga', async () => {
+    for (let i = 0; i < 10; i++) {
+      const { card, comanda } = await cenario();
+      const item = (await comandas.findOne(tenantId, comanda.id)).itens[0];
+      const [pago] = await Promise.allSettled([
+        pagar(comanda.id, [SALDO_PULSEIRA, 30]),
+        comandas.updateItemQty(tenantId, comanda.id, item.id, 2),
+        comandas.addItems(tenantId, comanda.id, {
+          itens: [{ produto_id: produtoId, qtd: 1 }],
+        }),
+      ]);
+      const c = await comandas.findOne(tenantId, comanda.id);
+      expect(c.total).toBe(c.itens.reduce((s, x) => s + x.total, 0));
+      expect(c.total).toBe(c.itens[0].qtd * 30);
+      const cobrado = 100 - (await saldoDe(card.id));
+      expect(cobrado).toBe(pago.status === 'fulfilled' ? 30 : 0);
+      expect(c.total_pago).toBe(cobrado);
+    }
+  });
+
+  it('exige maquininha para PIX e supervisor para cortesia e desconto', async () => {
+    const { comanda } = await cenario();
+    await expect(pagar(comanda.id, [PIX, 30])).rejects.toThrow('maquininha');
+    await expect(
+      pagar(comanda.id, [PaymentMethod.CORTESIA, 30]),
+    ).rejects.toThrow('supervisor');
+    await expect(
+      comandas.close(tenantId, comanda.id, { desconto: 5 }, undefined, 'operator'),
+    ).rejects.toThrow('supervisor');
+    const antes = await comandas.findOne(tenantId, comanda.id);
+    expect(antes.status).toBe(ComandaStatus.OPEN);
+    expect(antes.pagamentos).toHaveLength(0);
+
+    await comandas.close(tenantId, comanda.id, { desconto: 5 }, undefined, 'admin');
+    const c = await comandas.findOne(tenantId, comanda.id);
+    expect(c.total).toBe(25);
+    expect(c.status).toBe(ComandaStatus.PENDING_PAYMENT);
+  });
+
+  it('não cobra de novo a mesma referência externa', async () => {
+    const { comanda } = await cenario();
+    const pix = () =>
+      comandas.pay(
+        tenantId,
+        comanda.id,
+        { pagamentos: [{ forma: PIX, valor: 10, referencia_externa: 'nsu-1' }] },
+        undefined,
+        { fromIntent: true },
+      );
+    await Promise.all([pix(), pix(), pix()]);
+    const c = await comandas.findOne(tenantId, comanda.id);
+    expect(c.total_pago).toBe(10);
     expect(c.pagamentos).toHaveLength(1);
   });
 });

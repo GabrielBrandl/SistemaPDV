@@ -17,6 +17,7 @@ import {
 import { EmitNfceDto } from './dto/emit-nfce.dto';
 import { UpdateFiscalConfigDto } from './dto/update-fiscal-config.dto';
 import { FocusNfeProvider } from './focus-nfe.provider';
+import { escapeHtml } from '../common/html-escape';
 
 @Injectable()
 export class FiscalService {
@@ -217,10 +218,10 @@ export class FiscalService {
         ?.map(
           (item) =>
             `<tr>
-              <td>${item.produto?.nome ?? item.produtoId}</td>
-              <td style="text-align:center">${item.qtd}</td>
-              <td style="text-align:right">R$ ${Number(item.precoUnit).toFixed(2)}</td>
-              <td style="text-align:right">R$ ${Number(item.total).toFixed(2)}</td>
+              <td>${escapeHtml(item.produto?.nome ?? item.produtoId)}</td>
+              <td style="text-align:center">${escapeHtml(item.qtd)}</td>
+              <td style="text-align:right">R$ ${escapeHtml(Number(item.precoUnit).toFixed(2))}</td>
+              <td style="text-align:right">R$ ${escapeHtml(Number(item.total).toFixed(2))}</td>
             </tr>`,
         )
         .join('') || '';
@@ -229,7 +230,7 @@ export class FiscalService {
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <title>DANFE NFC-e ${doc.numero ?? ''}</title>
+  <title>DANFE NFC-e ${escapeHtml(doc.numero ?? '')}</title>
   <style>
     body { font-family: Arial, sans-serif; max-width: 420px; margin: 24px auto; color: #111; }
     h1 { font-size: 16px; margin: 0 0 8px; }
@@ -244,11 +245,11 @@ export class FiscalService {
 <body>
   <div class="box">
     <h1>DANFE NFC-e — Documento Auxiliar</h1>
-    <p class="muted">Ambiente: ${doc.ambiente} · Status: ${doc.status}</p>
-    <p><strong>Número:</strong> ${doc.numero ?? '—'} / Série ${doc.serie}</p>
-    <p><strong>Protocolo:</strong> ${doc.protocolo ?? '—'}</p>
-    <p><strong>CPF:</strong> ${doc.clienteCpf ?? 'Não informado'}</p>
-    <p class="chave"><strong>Chave:</strong> ${doc.chaveAcesso ?? '—'}</p>
+    <p class="muted">Ambiente: ${escapeHtml(doc.ambiente)} · Status: ${escapeHtml(doc.status)}</p>
+    <p><strong>Número:</strong> ${escapeHtml(doc.numero ?? '—')} / Série ${escapeHtml(doc.serie)}</p>
+    <p><strong>Protocolo:</strong> ${escapeHtml(doc.protocolo ?? '—')}</p>
+    <p><strong>CPF:</strong> ${escapeHtml(doc.clienteCpf ?? 'Não informado')}</p>
+    <p class="chave"><strong>Chave:</strong> ${escapeHtml(doc.chaveAcesso ?? '—')}</p>
     <table>
       <thead>
         <tr>
@@ -260,8 +261,8 @@ export class FiscalService {
       </thead>
       <tbody>${itens}</tbody>
     </table>
-    <p class="total">Total: R$ ${Number(doc.valor).toFixed(2)}</p>
-    <p class="muted">Emitido em ${new Date(doc.emitidoEm).toLocaleString('pt-BR')}</p>
+    <p class="total">Total: R$ ${escapeHtml(Number(doc.valor).toFixed(2))}</p>
+    <p class="muted">Emitido em ${escapeHtml(new Date(doc.emitidoEm).toLocaleString('pt-BR'))}</p>
   </div>
 </body>
 </html>`;

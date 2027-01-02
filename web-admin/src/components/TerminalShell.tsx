@@ -14,15 +14,26 @@ export function TerminalShell({
 }) {
   const user = useAuthStore((s) => s.user);
   const tenant = useAuthStore((s) => s.tenant);
+  const impersonateTenantId = useAuthStore((s) => s.impersonateTenantId);
   const navigate = useNavigate();
   const role = user?.role_normalized ?? user?.role;
-  const home = user?.home_path;
+  const impersonating =
+    (role === 'platform_admin' || role === 'super_admin') &&
+    !!impersonateTenantId;
+  const home = impersonating ? '/app' : user?.home_path;
 
   const links = [
-    { to: '/t/recarga', label: 'Recarga', show: can(role, 'recharge.create') },
-    { to: '/t/caixa', label: 'Caixa', show: can(role, 'cash.open') },
-    { to: '/t/pos', label: 'PDV', show: can(role, 'pos.sell') },
-    { to: '/t/cadastro', label: 'Clientes', show: can(role, 'customers.manage') || can(role, 'pos.sell') },
+    { to: '/t/recarga', label: 'Recarga', show: can(role, 'recharge.create', impersonating) },
+    { to: '/t/caixa', label: 'Caixa', show: can(role, 'cash.open', impersonating) },
+    { to: '/t/pos', label: 'PDV', show: can(role, 'pos.sell', impersonating) },
+    {
+      to: '/t/cadastro',
+      label: 'Clientes',
+      show:
+        can(role, 'customers.manage', impersonating) ||
+        can(role, 'pos.sell', impersonating),
+    },
+    { to: '/t/saida', label: 'Saída', show: can(role, 'exit.control', impersonating) },
   ].filter((l) => l.show);
 
   const doLogout = async () => {

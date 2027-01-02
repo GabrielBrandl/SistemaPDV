@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'crypto';
-import { In, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import {
   Card,
   CardStatus,
@@ -23,6 +23,11 @@ import {
   LookupMidiaDto,
   RegisterCustomerDto,
 } from './dto/customer.dto';
+import {
+  isVirtualVisitUid,
+  qrPayload,
+  virtualVisitUid,
+} from '../common/visit-media';
 
 @Injectable()
 export class CustomersService {
@@ -258,18 +263,14 @@ export class CustomersService {
     }
 
     const uid = await this.resolveUid(tenantId, dto.uid_nfc, dto.qr_code);
-    if (uid) {
-      return this.bindCardAndOpen(
-        tenantId,
-        customer,
-        uid,
-        dto.event_id,
-        operadorId,
-        'cadastro',
-      );
-    }
-
-    return this.openCpfOnly(tenantId, customer, dto.event_id, operadorId, 'cadastro');
+    return this.bindCardAndOpen(
+      tenantId,
+      customer,
+      uid || virtualVisitUid(customer.cpf),
+      dto.event_id,
+      operadorId,
+      'cadastro',
+    );
   }
 
   async checkin(
@@ -318,45 +319,14 @@ export class CustomersService {
     await this.customersRepo.save(customer);
     await this.supabase.upsertCustomer(customer);
 
-    if (uid) {
-      return this.bindCardAndOpen(
-        tenantId,
-        customer,
-        uid,
-        dto.event_id,
-        operadorId,
-        'checkin',
-      );
-    }
-
-    return this.openCpfOnly(tenantId, customer, dto.event_id, operadorId, 'checkin');
-  }
-
-  private async openCpfOnly(
-    tenantId: string,
-    customer: Customer,
-    eventId: string | undefined,
-    operadorId: string | undefined,
-    origem: 'cadastro' | 'checkin',
-  ) {
-    const comanda = await this.comandasService.openForCustomer(
+    return this.bindCardAndOpen(
       tenantId,
       customer,
-      eventId,
+      uid || virtualVisitUid(customer.cpf),
+      dto.event_id,
       operadorId,
+      'checkin',
     );
-
-    return {
-      origem,
-      mensagem:
-        origem === 'cadastro'
-          ? 'Cliente cadastrado e comanda aberta pelo CPF'
-          : 'Cliente reconhecido e comanda aberta pelo CPF',
-      cliente: this.serializeCustomer(customer),
-      cartao: null,
-      comanda,
-      supabase_sync: this.supabase.enabled,
-    };
   }
 
   private async bindCardAndOpen(
@@ -369,6 +339,7 @@ export class CustomersService {
   ) {
     const uid = uidNfc.replace(/:/g, '').toUpperCase();
     const token = this.newSessionToken();
+    const virtual = isVirtualVisitUid(uid);
 
     let card: Card | null = null;
     try {
@@ -431,6 +402,20 @@ export class CustomersService {
       });
     }
 
+    if (!virtual) {
+      await this.migrateVirtualVisitToPhysical(tenantId, customer, card);
+    }
+
+    await this.comandasRepo.update(
+      {
+        tenantId,
+        customerId: customer.id,
+        cardId: IsNull(),
+        status: In([ComandaStatus.OPEN, ComandaStatus.PENDING_PAYMENT]),
+      },
+      { cardId: card.id, customerId: customer.id, cardToken: token },
+    );
+
     // Abre ou retoma comanda via fluxo NFC (já existente)
     const tap = await this.comandasService.nfcTap(
       tenantId,
@@ -446,23 +431,64 @@ export class CustomersService {
 
     const comanda = await this.comandasService.findOne(tenantId, tap.comanda.id);
 
+    const qrCode = qrPayload(token);
     return {
       origem,
-      mensagem:
-        origem === 'cadastro'
-          ? 'Cliente cadastrado, cartão configurado e comanda aberta'
-          : 'Cliente reconhecido, cartão vinculado e comanda aberta',
+      mensagem: virtual
+        ? origem === 'cadastro'
+          ? 'Cliente cadastrado. QR da visita gerado e comanda aberta pelo CPF'
+          : 'Cliente reconhecido. QR da visita gerado e comanda aberta pelo CPF'
+        : origem === 'cadastro'
+          ? 'Cliente cadastrado, cartão/pulseira NFC vinculado, QR gerado e comanda aberta'
+          : 'Cliente reconhecido, cartão/pulseira NFC vinculado, QR gerado e comanda aberta',
       cliente: this.serializeCustomer(customer),
       cartao: {
         uid: card.uidNfc,
         status: card.status,
         session_token: token,
-        qr_code: `PDVQR:${token}`,
+        qr_code: qrCode,
         customer_id: customer.id,
+        midia: virtual ? 'qr' : 'nfc',
       },
+      qr_code: qrCode,
       comanda,
       supabase_sync: this.supabase.enabled,
     };
+  }
+
+  /** Se o cliente entrou só com CPF/QR e depois recebe cartão físico, transfere a comanda. */
+  private async migrateVirtualVisitToPhysical(
+    tenantId: string,
+    customer: Customer,
+    physical: Card,
+  ) {
+    const virtualUid = virtualVisitUid(customer.cpf);
+    if (physical.uidNfc === virtualUid) return;
+
+    let virtual: Card | null = null;
+    try {
+      virtual = await this.cardsService.findByUid(tenantId, virtualUid);
+    } catch {
+      virtual = null;
+    }
+    if (!virtual || virtual.id === physical.id) return;
+    if (virtual.customerId && virtual.customerId !== customer.id) return;
+
+    await this.comandasRepo.update(
+      {
+        tenantId,
+        cardId: virtual.id,
+        status: In([ComandaStatus.OPEN, ComandaStatus.PENDING_PAYMENT]),
+      },
+      { cardId: physical.id, customerId: customer.id },
+    );
+
+    virtual.status = CardStatus.EXITED;
+    virtual.sessionToken = null;
+    await this.cardsRepo.update(virtual.id, {
+      status: virtual.status,
+      sessionToken: virtual.sessionToken,
+    });
   }
 
   async list(tenantId: string) {

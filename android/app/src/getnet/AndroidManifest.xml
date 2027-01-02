@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="com.getnet.posdigital.service.POSDIGITAL" />
+
+    <queries>
+        <package android:name="com.getnet.posdigital.service" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="getnet" />
+        </intent>
+        <package
+            android:name="com.ads.lio.uriappclient"
+            tools:node="remove" />
+        <intent tools:node="remove">
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="lio" />
+        </intent>
+    </queries>
+
+    <application>
+        <meta-data
+            android:name="cs_integration_type"
+            tools:node="remove" />
+
+        <activity
+            android:name=".ui.PayActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait">
+            <intent-filter tools:node="remove">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="order"
+                    android:host="response" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -45,7 +45,7 @@ $env:CIELO_ACCESS_TOKEN="seu_access_token"
 - [ ] URL da API HTTPS apontando para o backend
 - [ ] Login operador (bartender / cashier) — **sem** e-mail/senha de demo pré-preenchidos
 - [ ] Teste: pulseira → item → Débito/Crédito → Deep Link `lio://` + FGS → retorno `order://response`
-- [ ] Homologação: enviar `apks/PDV-Cielo.apk` na Cielo Store (mesmo package + keystore)
+- [ ] Homologação: enviar `apks/cielo/PDV-Cielo.apk` na Cielo Store (mesmo package + keystore)
 
 ## 3. NFC-e (Focus NFe) por empresa
 

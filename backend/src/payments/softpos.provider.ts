@@ -7,12 +7,14 @@ export type SoftPosMode =
   | 'stone'
   | 'pagbank'
   | 'mercadopago'
-  | 'cielo';
+  | 'cielo'
+  | 'getnet';
 
 /**
  * Contrato de pagamento no terminal.
  * PagBank: PlugPag nativo.
  * Cielo Smart: Deep Link lio://payment (sem SDK legado).
+ * Getnet Get Smart: Deep Link getnet://pagamento/v3/payment.
  * Mercado Pago Point: order API (/v1/orders type=point) + app no terminal.
  *
  * Cielo on-device (LIO): o APK flavor `cielo` carrega CIELO_CLIENT_ID/ACCESS_TOKEN
@@ -56,7 +58,8 @@ export class SoftPosProvider {
       m === 'stone' ||
       m === 'pagbank' ||
       m === 'mercadopago' ||
-      m === 'cielo'
+      m === 'cielo' ||
+      m === 'getnet'
     ) {
       return m;
     }
@@ -198,6 +201,8 @@ export class SoftPosProvider {
         return 'cielo_smart';
       case 'mercadopago':
         return this.config.get<string>('MERCADOPAGO_TERMINAL_ID') || 'mp_point';
+      case 'getnet':
+        return 'getnet_smart';
       default:
         return 'phone';
     }
@@ -213,6 +218,8 @@ export class SoftPosProvider {
           : 'Cielo Smart: use o APK flavor cielo com CIELO_CLIENT_ID/ACCESS_TOKEN. Backend sem CIELO_* — sessão liberada para pagamento on-device.';
       case 'mercadopago':
         return 'Mercado Pago Point: a cobrança aparece no terminal. O cliente aproxima o cartão ou paga PIX.';
+      case 'getnet':
+        return 'Get Smart: o app abre o pagamento Getnet (deeplink v3). Débito, crédito ou PIX no terminal.';
       case 'demo':
         return 'Modo demo: use o app Android (flavor demo) ou simule no painel web.';
       default:

@@ -241,7 +241,7 @@ descreve('CardsService: saldo sob concorrência', () => {
     const outra = await reservar(card.uidNfc, 10);
     const [conf, canc] = await Promise.allSettled([
       confirmar(card.uidNfc, outra.reserva_id),
-      service.rollback(outra.reserva_id),
+      service.rollback(tenantId, outra.reserva_id),
     ]);
     expect(sucessos([conf, canc])).toBe(1);
     const reserva = await ds

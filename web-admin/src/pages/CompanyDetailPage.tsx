@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, LogIn } from 'lucide-react';
+import { ArrowLeft, LogIn, PauseCircle, PlayCircle, Trash2 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api from '../services/api';
 import { useAuthStore } from '../store/auth';
@@ -41,6 +41,13 @@ export function CompanyDetailPage() {
   const [invoiceDesc, setInvoiceDesc] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [userCreds, setUserCreds] = useState({
+    name: '',
+    email: '',
+    password: '',
+  });
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['platform-company', id],
@@ -125,6 +132,68 @@ export function CompanyDetailPage() {
     onError: (e) => setErr(apiErrorMessage(e, 'Falha ao criar fatura')),
   });
 
+  const deactivateMutation = useMutation({
+    mutationFn: async () =>
+      (await api.post(`/platform/companies/${id}/deactivate`, {})).data,
+    onSuccess: () => {
+      setMsg('Empresa desativada. Os usuários não conseguem mais entrar.');
+      setErr('');
+      invalidate();
+    },
+    onError: (e) => setErr(apiErrorMessage(e, 'Falha ao desativar empresa')),
+  });
+
+  const activateMutation = useMutation({
+    mutationFn: async () =>
+      (await api.post(`/platform/companies/${id}/activate`)).data,
+    onSuccess: () => {
+      setMsg('Empresa reativada');
+      setErr('');
+      invalidate();
+    },
+    onError: (e) => setErr(apiErrorMessage(e, 'Falha ao reativar empresa')),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async () =>
+      (
+        await api.delete(`/platform/companies/${id}`, {
+          data: { confirmacao: deleteConfirm },
+        })
+      ).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['platform-companies'] });
+      queryClient.invalidateQueries({ queryKey: ['platform-overview'] });
+      navigate('/platform/empresas');
+    },
+    onError: (e) => setErr(apiErrorMessage(e, 'Falha ao excluir empresa')),
+  });
+
+  const userCredsMutation = useMutation({
+    mutationFn: async () => {
+      if (!editingUserId) return null;
+      return (
+        await api.patch(
+          `/platform/companies/${id}/users/${editingUserId}/credentials`,
+          {
+            name: userCreds.name.trim() || undefined,
+            email: userCreds.email.trim() || undefined,
+            password: userCreds.password || undefined,
+          },
+        )
+      ).data;
+    },
+    onSuccess: () => {
+      setMsg('Credenciais do usuário atualizadas');
+      setErr('');
+      setEditingUserId(null);
+      setUserCreds({ name: '', email: '', password: '' });
+      invalidate();
+    },
+    onError: (e) =>
+      setErr(apiErrorMessage(e, 'Falha ao trocar credenciais do usuário')),
+  });
+
   const payMutation = useMutation({
     mutationFn: async (invoiceId: string) =>
       (await api.post(`/platform/invoices/${invoiceId}/pay`)).data,
@@ -161,6 +230,8 @@ export function CompanyDetailPage() {
   }
 
   const { tenant, plan_def: planDef } = data;
+  const inactive =
+    tenant.status === 'suspended' || tenant.status === 'cancelled';
 
   return (
     <div className="space-y-6">
@@ -185,14 +256,45 @@ export function CompanyDetailPage() {
             </span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={enterTenant}
-          className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-3 py-2 text-sm font-semibold text-slate-900 hover:bg-amber-400"
-        >
-          <LogIn size={16} />
-          Entrar no tenant
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={enterTenant}
+            className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-3 py-2 text-sm font-semibold text-slate-900 hover:bg-amber-400"
+          >
+            <LogIn size={16} />
+            Entrar no tenant
+          </button>
+          {inactive ? (
+            <button
+              type="button"
+              onClick={() => activateMutation.mutate()}
+              disabled={activateMutation.isPending}
+              className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 px-3 py-2 text-sm text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
+            >
+              <PlayCircle size={16} />
+              Reativar
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Desativar ${tenant.nome}? Os usuários desta empresa não conseguirão entrar.`,
+                  )
+                ) {
+                  deactivateMutation.mutate();
+                }
+              }}
+              disabled={deactivateMutation.isPending}
+              className="inline-flex items-center gap-2 rounded-lg border border-amber-500/40 px-3 py-2 text-sm text-amber-300 hover:bg-amber-500/10 disabled:opacity-50"
+            >
+              <PauseCircle size={16} />
+              Desativar
+            </button>
+          )}
+        </div>
       </div>
 
       {msg && (
@@ -371,6 +473,7 @@ export function CompanyDetailPage() {
                 <th className="pb-2 text-left">E-mail</th>
                 <th className="pb-2 text-left">Papel</th>
                 <th className="pb-2 text-center">Ativo</th>
+                <th className="pb-2 text-right">Credenciais</th>
               </tr>
             </thead>
             <tbody>
@@ -386,11 +489,27 @@ export function CompanyDetailPage() {
                       <span className="text-slate-500">não</span>
                     )}
                   </td>
+                  <td className="py-2 text-right">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingUserId(u.id);
+                        setUserCreds({
+                          name: u.name,
+                          email: u.email,
+                          password: '',
+                        });
+                      }}
+                      className="text-xs text-amber-400 hover:text-amber-300"
+                    >
+                      Trocar
+                    </button>
+                  </td>
                 </tr>
               ))}
               {data.users.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="py-4 text-center text-slate-500">
+                  <td colSpan={5} className="py-4 text-center text-slate-500">
                     Sem usuários
                   </td>
                 </tr>
@@ -398,6 +517,65 @@ export function CompanyDetailPage() {
             </tbody>
           </table>
         </div>
+        {editingUserId && (
+          <form
+            className="mt-4 grid gap-3 rounded-lg border border-slate-800 bg-slate-950/50 p-4 md:grid-cols-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              userCredsMutation.mutate();
+            }}
+          >
+            <label className="text-sm text-slate-300">
+              Nome
+              <input
+                value={userCreds.name}
+                onChange={(e) =>
+                  setUserCreds({ ...userCreds, name: e.target.value })
+                }
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="text-sm text-slate-300">
+              E-mail
+              <input
+                type="email"
+                value={userCreds.email}
+                onChange={(e) =>
+                  setUserCreds({ ...userCreds, email: e.target.value })
+                }
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="text-sm text-slate-300">
+              Nova senha
+              <input
+                type="password"
+                value={userCreds.password}
+                onChange={(e) =>
+                  setUserCreds({ ...userCreds, password: e.target.value })
+                }
+                minLength={6}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm"
+              />
+            </label>
+            <div className="flex gap-2 md:col-span-3">
+              <button
+                type="submit"
+                disabled={userCredsMutation.isPending}
+                className="rounded-lg bg-amber-500 px-3 py-2 text-sm font-semibold text-slate-900 disabled:opacity-50"
+              >
+                Salvar credenciais
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingUserId(null)}
+                className="rounded-lg border border-slate-700 px-3 py-2 text-sm"
+              >
+                Cancelar
+              </button>
+            </div>
+          </form>
+        )}
       </section>
 
       <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
@@ -507,6 +685,43 @@ export function CompanyDetailPage() {
             <li className="py-4 text-center text-slate-500">Sem eventos</li>
           )}
         </ul>
+      </section>
+
+      <section className="rounded-xl border border-red-500/30 bg-slate-900 p-5">
+        <h3 className="mb-2 font-semibold text-red-300">Excluir empresa</h3>
+        <p className="mb-3 text-sm text-slate-400">
+          Remove a empresa e todos os dados dela. Digite o slug{' '}
+          <span className="font-mono text-slate-200">{tenant.slug}</span> para
+          confirmar.
+        </p>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            value={deleteConfirm}
+            onChange={(e) => setDeleteConfirm(e.target.value)}
+            placeholder={tenant.slug}
+            className="flex-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              if (
+                window.confirm(
+                  `Excluir definitivamente ${tenant.nome}? Esta ação não pode ser desfeita.`,
+                )
+              ) {
+                deleteMutation.mutate();
+              }
+            }}
+            disabled={
+              deleteMutation.isPending ||
+              deleteConfirm.trim().toLowerCase() !== tenant.slug.toLowerCase()
+            }
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-red-600 px-3 py-2 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+          >
+            <Trash2 size={16} />
+            Excluir empresa
+          </button>
+        </div>
       </section>
     </div>
   );

@@ -1,4 +1,12 @@
-import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpException,
+  HttpStatus,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { IsOptional, IsString, MinLength } from 'class-validator';
 import type { Request } from 'express';
 import { AuthService } from './auth.service';
@@ -6,6 +14,7 @@ import { LoginDto } from './dto/login.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { AuthUser } from '../common/types/auth-user';
+import { clientKey, consumeRateLimit } from '../common/rate-limit';
 
 class RefreshDto {
   @IsString()
@@ -42,14 +51,35 @@ export class AuthController {
     };
   }
 
+  private enforceLimit(key: string, limit: number, windowMs: number) {
+    const result = consumeRateLimit(key, limit, windowMs);
+    if (!result.ok) {
+      throw new HttpException(
+        {
+          code: 'RATE_LIMIT',
+          message: 'Muitas tentativas. Aguarde e tente novamente.',
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
+
   @Post('login')
   login(@Body() dto: LoginDto, @Req() req: Request) {
-    return this.authService.login(dto.email, dto.password, this.meta(req));
+    const meta = this.meta(req);
+    this.enforceLimit(
+      clientKey(meta.ip, `login:${dto.email.trim().toLowerCase()}`),
+      10,
+      15 * 60 * 1000,
+    );
+    return this.authService.login(dto.email, dto.password, meta);
   }
 
   @Post('refresh')
   refresh(@Body() dto: RefreshDto, @Req() req: Request) {
-    return this.authService.refresh(dto.refresh_token, this.meta(req));
+    const meta = this.meta(req);
+    this.enforceLimit(clientKey(meta.ip, 'refresh'), 30, 15 * 60 * 1000);
+    return this.authService.refresh(dto.refresh_token, meta);
   }
 
   @Post('logout')
@@ -59,10 +89,16 @@ export class AuthController {
 
   @Post('pin')
   pinLogin(@Body() dto: PinLoginDto, @Req() req: Request) {
+    const meta = this.meta(req);
+    this.enforceLimit(
+      clientKey(meta.ip, `pin:${dto.tenant_id}`),
+      8,
+      15 * 60 * 1000,
+    );
     return this.authService.verifyPinAndIssue(
       dto.tenant_id,
       dto.pin,
-      this.meta(req),
+      meta,
     );
   }
 
@@ -70,6 +106,6 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   setPin(@CurrentUser() user: AuthUser, @Body() dto: SetPinDto) {
     const target = dto.user_id || user.id;
-    return this.authService.setPin(target, dto.pin, user.role);
+    return this.authService.setPin(user, target, dto.pin);
   }
 }

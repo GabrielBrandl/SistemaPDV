@@ -40,6 +40,13 @@ export class CashService {
     });
   }
 
+  async getLastClosed(tenantId: string, eventId: string) {
+    return this.sessionsRepo.findOne({
+      where: { tenantId, eventId, status: CashSessionStatus.CLOSED },
+      order: { fechamento: 'DESC' },
+    });
+  }
+
   async requireOpen(tenantId: string, eventId: string, pdvId?: string | null) {
     const event = await this.eventsRepo.findOne({ where: { id: eventId, tenantId } });
     if (!event) throw new NotFoundException('Evento não encontrado');
@@ -119,6 +126,7 @@ export class CashService {
     sessionId: string,
     operadorId: string,
     contado: number,
+    motivo?: string,
   ) {
     const session = await this.sessionsRepo.findOne({
       where: { id: sessionId, tenantId },
@@ -133,6 +141,12 @@ export class CashService {
       Number(session.totalEntradas) -
       Number(session.totalSaidas);
     const diferenca = Number(contado) - esperado;
+    const motivoLimpo = motivo?.trim() || '';
+    if (Math.abs(diferenca) > 0.009 && !motivoLimpo) {
+      throw new BadRequestException(
+        'Informe o motivo da diferença entre o valor esperado e o contado',
+      );
+    }
 
     session.status = CashSessionStatus.CLOSED;
     session.fechamento = new Date();
@@ -146,7 +160,9 @@ export class CashService {
         tipo: CashMovementType.CLOSING,
         valor: contado,
         forma: 'dinheiro',
-        observacao: `Diferença: ${diferenca.toFixed(2)}`,
+        observacao: motivoLimpo
+          ? `Diferença: ${diferenca.toFixed(2)}. ${motivoLimpo}`
+          : `Diferença: ${diferenca.toFixed(2)}`,
         operadorId,
       }),
     );
@@ -168,6 +184,7 @@ export class CashService {
   }
 
   async addMovement(
+    tenantId: string,
     sessionId: string,
     data: {
       tipo: CashMovementType;
@@ -180,9 +197,23 @@ export class CashService {
       isEntrada?: boolean;
     },
   ) {
-    const session = await this.sessionsRepo.findOne({ where: { id: sessionId } });
+    const session = await this.sessionsRepo.findOne({
+      where: { id: sessionId, tenantId },
+    });
     if (!session || session.status !== CashSessionStatus.OPEN) {
       throw new BadRequestException('Caixa fechado');
+    }
+
+    const operatorTypes = [
+      CashMovementType.WITHDRAWAL,
+      CashMovementType.DEPOSIT,
+      CashMovementType.ADJUSTMENT,
+    ];
+    if (!data.referenciaTipo && !operatorTypes.includes(data.tipo)) {
+      throw new BadRequestException('Tipo de movimento não permitido nesta operação');
+    }
+    if (Number(data.valor) <= 0) {
+      throw new BadRequestException('Valor deve ser maior que zero');
     }
 
     const movement = await this.movementsRepo.save(

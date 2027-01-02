@@ -14,7 +14,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Cadastro de cliente"
+            android:text="Cliente / CPF"
             android:textColor="@color/amber"
             android:textSize="24sp"
             android:textStyle="bold" />
@@ -25,7 +25,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:layout_marginBottom="12dp"
-            android:text="CPF, nome, telefone e cartão ou pulseira NFC"
+            android:text="Consulte o CPF. O sistema gera o QR da visita. Cartão ou pulseira NFC é opcional."
             android:textColor="@color/muted"
             android:textSize="15sp" />
 
@@ -87,7 +87,7 @@
             android:layout_height="56dp"
             android:layout_marginTop="8dp"
             android:background="@color/surface"
-            android:hint="Aproxime o cartão/pulseira ou digite o UID"
+            android:hint="Opcional: aproxime cartão/pulseira ou digite o UID"
             android:padding="12dp"
             android:textColor="@color/text"
             android:textColorHint="@color/muted" />

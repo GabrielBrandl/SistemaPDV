@@ -61,14 +61,16 @@ data class RegisterCustomerRequest(
     val nome: String,
     val cpf: String,
     val telefone: String,
-    val uid_nfc: String,
+    val uid_nfc: String? = null,
+    val qr_code: String? = null,
     val lgpd_consent: Boolean = true,
     val event_id: String? = null,
 )
 
 data class CheckinCustomerRequest(
     val cpf: String,
-    val uid_nfc: String,
+    val uid_nfc: String? = null,
+    val qr_code: String? = null,
     val event_id: String? = null,
 )
 
@@ -76,7 +78,8 @@ data class BindCustomerResponse(
     val origem: String,
     val mensagem: String,
     val cliente: CustomerDto,
-    val cartao: BoundCardDto,
+    val cartao: BoundCardDto? = null,
+    val qr_code: String? = null,
     val comanda: ComandaDto,
 )
 
@@ -85,6 +88,7 @@ data class BoundCardDto(
     val status: String,
     val session_token: String? = null,
     val qr_code: String? = null,
+    val midia: String? = null,
 )
 
 data class NfcTapResponse(

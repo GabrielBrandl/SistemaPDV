@@ -26,18 +26,25 @@ import com.pdvcashless.api.OpenQrRequest
 import com.pdvcashless.api.OpenWalkInRequest
 import com.pdvcashless.api.ProductDto
 import com.pdvcashless.databinding.ActivityPosBinding
-import com.pdvcashless.nfc.NfcHelper
+import com.pdvcashless.nfc.NfcSession
+import com.pdvcashless.nfc.NfcSessions
 import kotlinx.coroutines.launch
 
 class PosActivity : AppCompatActivity() {
     private lateinit var binding: ActivityPosBinding
-    private var nfc: NfcHelper? = null
+    private var nfc: NfcSession? = null
     private var comanda: ComandaDto? = null
     private var products: List<ProductDto> = emptyList()
 
     private val cadastroLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val comandaId = result.data?.getStringExtra(CadastroActivity.EXTRA_COMANDA_ID)
             val uid = result.data?.getStringExtra(CadastroActivity.EXTRA_UID)
+            if (!comandaId.isNullOrBlank()) {
+                if (!uid.isNullOrBlank()) binding.inputUid.setText(uid)
+                refreshComanda(comandaId)
+                return@registerForActivityResult
+            }
             if (!uid.isNullOrBlank()) {
                 binding.inputUid.setText(uid)
                 tap(uid)
@@ -63,16 +70,17 @@ class PosActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         binding.listProducts.layoutManager = GridLayoutManager(this, 2)
-        if (BuildConfig.DEMO_PAYMENT || BuildConfig.HAS_CIELO) {
+        if (BuildConfig.DEMO_PAYMENT || BuildConfig.HAS_CIELO || BuildConfig.HAS_GETNET) {
             binding.inputUid.setText(HOMOLOG_UID)
-            binding.txtHeader.text = "Pulseira de teste: $HOMOLOG_UID"
+            binding.txtHeader.text = "Cartão de teste: $HOMOLOG_UID"
         }
 
         binding.btnTap.setOnClickListener { tap(binding.inputUid.text.toString()) }
         binding.btnWalkIn.setOnClickListener { openWalkIn() }
         binding.btnCadastro.setOnClickListener {
-            cadastroLauncher.launch(Intent(this, CadastroActivity::class.java))
+            consultarCliente()
         }
+        consultarCliente()
         binding.btnQr.setOnClickListener { startQr() }
         binding.btnPay.setOnClickListener { closeAndPay() }
         binding.btnReleaseCard.setOnClickListener { releaseCard() }
@@ -80,10 +88,11 @@ class PosActivity : AppCompatActivity() {
             startActivity(Intent(this, ExitActivity::class.java))
         }
 
-        nfc = NfcHelper(this) { uid ->
+        nfc = NfcSessions.create(this) { uid ->
             binding.inputUid.setText(uid)
             tap(uid)
         }
+        binding.txtFaleConosco.setOnClickListener { SupportContacts.show(this) }
 
         lifecycleScope.launch {
             try {
@@ -152,7 +161,7 @@ class PosActivity : AppCompatActivity() {
         val current = comanda
         if (
             current != null &&
-            current.card_uid.isNullOrBlank() &&
+            current.modalidade == "avulsa" &&
             (current.status == "open" || current.status == "pending_payment")
         ) {
             toast("Venda avulsa #${current.numero} em andamento")
@@ -172,7 +181,7 @@ class PosActivity : AppCompatActivity() {
 
     private fun addProduct(p: ProductDto) {
         val c = comanda ?: run {
-            toast("Identifique a venda: cartão, pulseira, QR ou avulso")
+            toast("Identifique a venda: CPF, cartão, pulseira, QR ou avulso")
             return
         }
         if (c.status != "open") {
@@ -250,11 +259,19 @@ class PosActivity : AppCompatActivity() {
         binding.txtComanda.text = "Comanda #${c.numero} · $who · ${c.status}"
         binding.txtTotal.text = "Restante: R$ %.2f".format(c.restante)
         binding.btnPay.isEnabled = c.restante > 0.009 && c.status != "paid"
-        val canRelease = c.status == "paid" && !c.card_uid.isNullOrBlank()
-        binding.btnReleaseCard.visibility = if (canRelease) View.VISIBLE else View.GONE
-        if (c.status == "paid" && c.card_uid.isNullOrBlank()) {
-            binding.txtComanda.text = "Venda avulsa #${c.numero} paga"
+        val avulsa = c.modalidade == "avulsa" || (c.card_uid.isNullOrBlank() && c.cliente_nome.isNullOrBlank())
+        binding.btnReleaseCard.visibility = View.GONE
+        if (c.status == "paid") {
+            binding.txtComanda.text = if (avulsa) {
+                "Venda avulsa #${c.numero} paga · sem baixa na saída"
+            } else {
+                "${c.cliente_nome ?: "Cliente"} #${c.numero} paga · baixa na saída com NFC, CPF ou QR"
+            }
         }
+    }
+
+    private fun consultarCliente() {
+        cadastroLauncher.launch(Intent(this, CadastroActivity::class.java))
     }
 
     private fun toast(msg: String) =

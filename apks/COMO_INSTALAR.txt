@@ -1,63 +1,74 @@
-PDV Cashless — Cielo Smart e Mercado Pago Point
-================================================
+PDV Cashless — APKs por maquininha
+=================================
 
-URL do sistema (EasyPanel):
-  https://sistema-pdv.129-121-39-17.sslip.io/
+Cada empresa tem a própria pasta em `apks/`.
 
 APKs:
 
-  PDV-Cielo.apk        → maquininha Cielo Smart (LIO / DX)
+  apks/cielo/PDV-Cielo.apk
+                       → Cielo Smart (LIO / DX)
                          package: br.com.pyrou.sistemapdv.cielo
-                         ← sobe na Cielo Store (apks/CIELO_UPLOAD.md)
+                         ← sobe na Cielo Store (apks/cielo/CIELO_UPLOAD.md)
+
+  apks/getnet/PDV-Getnet.apk
+                       → Getnet Get Smart (NFC)
+                         package: br.com.pyrou.sistemapdv.getnet
+                         ← sobe na Get Store (apks/getnet/GETNET_UPLOAD.md)
 
   apks/mercadopago/PDV-MercadoPago.apk
-                       → maquininha Mercado Pago Point Smart (Mercado Livre)
+                       → Mercado Pago Point Smart
                          package: com.pdvcashless.mp
                          ← envia ao representante MP (apks/mercadopago/MERCADOPAGO_UPLOAD.md)
 
-Não instale os dois no mesmo terminal.
+  apks/pagbank/PDV-PagBank.apk
+                       → PagBank SmartPOS / Moderninha
+                         package: com.pdvcashless
+                         ← guia: apks/pagbank/PAGBANK_UPLOAD.md
+
+Não instale APKs de empresas diferentes no mesmo terminal.
 
 
-1. Gerar APK Cielo (homologação / loja)
----------------------------------------
+1. Gerar APK Cielo
+------------------
   cd android
-  cp keystore.properties.example keystore.properties
-  # preencha CIELO_CLIENT_ID, CIELO_ACCESS_TOKEN e senhas do JKS
   ./scripts/build-cielo-release.sh
+  Saída: apks/cielo/PDV-Cielo.apk
 
-  Saída: apks/PDV-Cielo.apk
+1b. Gerar APK Getnet
+--------------------
+  cd android
+  ./scripts/build-getnet-release.sh
+  Saída: apks/getnet/PDV-Getnet.apk
 
-
-1b. Gerar APK Mercado Pago Point
+1c. Gerar APK Mercado Pago Point
 --------------------------------
   cd android
   ./scripts/build-mercadopago-release.sh
-
   Saída: apks/mercadopago/PDV-MercadoPago.apk
-  Guia de envio: apks/mercadopago/MERCADOPAGO_UPLOAD.md
+
+1d. Gerar APK PagBank
+---------------------
+  cd android
+  ./gradlew :app:assemblePagbankRelease
+  Copie para: apks/pagbank/PDV-PagBank.apk
 
 
 2. Instalar no terminal
 -----------------------
 1. Wi-Fi no terminal
-2. Copie o APK (USB / adb install / loja após aprovação)
+2. Copie o APK da pasta da adquirente (USB / adb install / loja após aprovação)
 3. Abra o app "PDV Cashless"
-4. URL da API:
-   https://sistema-pdv.129-121-39-17.sslip.io/api/v1
-5. Login operador (credenciais do tenant — não há demo pré-preenchido)
+4. URL da API de produção
+5. Login operador
 
 
 3. Uso
 ------
-Pulseira NFC → produtos → PAGAR → PIX / Débito / Crédito
+Cartão NFC / QR / CPF / venda avulsa → produtos → PAGAR → PIX / Débito / Crédito
 
-
-4. Cobrança real
-----------------
-Cielo: Client ID + Access Token no portal + embutidos no build do APK
-Mercado Pago: Access Token + terminal_id no EasyPanel
 
 Guias:
   docs/INSTALACAO_MAQUININHA_CIELO.md
+  docs/INSTALACAO_MAQUININHA_GETNET.md
   docs/INSTALACAO_MAQUININHA_MERCADOPAGO.md
-  apks/mercadopago/MERCADOPAGO_UPLOAD.md
+  docs/INSTALACAO_MAQUININHA_PAGBANK.md

@@ -7,14 +7,16 @@ import {
   CreditCard,
   LayoutDashboard,
   Nfc,
+  Minus,
   Plus,
   QrCode,
-  Trash2,
   X,
 } from 'lucide-react';
 import api from '../services/api';
 import { useAuthStore } from '../store/auth';
 import { can } from '../shared/permissions';
+import { hasCamera, hasWebNfc, isPhoneSaleClient } from '../shared/device';
+import { QrScanner } from '../components/QrScanner';
 
 type Product = {
   id: string;
@@ -31,8 +33,10 @@ type Comanda = {
   numero: number;
   status: string;
   card_uid?: string | null;
-  modalidade?: 'pulseira' | 'avulsa' | 'cpf';
+  modalidade?: 'pulseira' | 'avulsa' | 'cpf' | 'qr';
   cliente_nome?: string | null;
+  qr_code?: string | null;
+  exige_saida?: boolean;
   subtotal: number;
   desconto: number;
   total: number;
@@ -74,8 +78,15 @@ export function PosPage() {
   const eventId = useAuthStore((s) => s.eventId);
   const setEventId = useAuthStore((s) => s.setEventId);
   const user = useAuthStore((s) => s.user);
-  const [uid, setUid] = useState('04A3B2112233');
+  const impersonateTenantId = useAuthStore((s) => s.impersonateTenantId);
+  const [uid, setUid] = useState('');
+  const [cpf, setCpf] = useState('');
+  const [visitQr, setVisitQr] = useState<string | null>(null);
   const [nfcListening, setNfcListening] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const phoneSale = isPhoneSaleClient();
+  const nfcAvailable = hasWebNfc();
+  const cameraAvailable = hasCamera();
   const [cartao, setCartao] = useState<{
     uid: string;
     nome: string | null;
@@ -90,6 +101,11 @@ export function PosPage() {
   const [payOpen, setPayOpen] = useState(false);
   const [intent, setIntent] = useState<PaymentIntent | null>(null);
   const [copied, setCopied] = useState(false);
+  const [undoItem, setUndoItem] = useState<{
+    produto_id: string;
+    qtd: number;
+    nome: string;
+  } | null>(null);
 
   useEffect(() => {
     const comandaId = searchParams.get('comanda');
@@ -99,8 +115,9 @@ export function PosPage() {
       .then(({ data }) => {
         setComanda(data);
         setCartao(null);
+        setVisitQr(data.qr_code || null);
         setMessage(
-          data.modalidade === 'cpf'
+          data.modalidade === 'cpf' || data.modalidade === 'qr'
             ? `Comanda #${data.numero} do cliente ${data.cliente_nome || ''}`.trim()
             : `Comanda #${data.numero} aberta`,
         );
@@ -178,6 +195,7 @@ export function PosPage() {
     onSuccess: (data) => {
       setCartao(data.cartao);
       setComanda(data.comanda);
+      setVisitQr(data.comanda?.qr_code || data.cartao?.session_token || null);
       setMessage(
         data.acao === 'comanda_aberta'
           ? `Comanda #${data.comanda.numero} aberta`
@@ -196,11 +214,45 @@ export function PosPage() {
     onSuccess: (data) => {
       setCartao(data.cartao);
       setComanda(data.comanda);
+      setVisitQr(data.comanda?.qr_code || uid.trim());
       setMessage(`Venda QR #${data.comanda.numero} aberta`);
       setError('');
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
       setError(err.response?.data?.message || 'QR Code inválido');
+    },
+  });
+
+  const cpfMutation = useMutation({
+    mutationFn: async (cpfRaw: string) => {
+      const cpf = cpfRaw.replace(/\D/g, '');
+      if (cpf.length !== 11) {
+        throw new Error('Informe um CPF com 11 dígitos');
+      }
+      const lookup = (await api.post('/customers/lookup', { cpf })).data as {
+        encontrado: boolean;
+        cliente?: { nome: string };
+      };
+      if (!lookup.encontrado) {
+        window.location.assign('/cadastro');
+        throw new Error('CPF não cadastrado. Complete o cadastro do cliente.');
+      }
+      return (await api.post('/customers/checkin', { cpf, event_id: eventId || undefined })).data as {
+        comanda: Comanda;
+        cartao?: { qr_code?: string | null } | null;
+        qr_code?: string | null;
+        mensagem?: string;
+      };
+    },
+    onSuccess: (data) => {
+      setCartao(null);
+      setComanda(data.comanda);
+      setVisitQr(data.qr_code || data.cartao?.qr_code || data.comanda.qr_code || null);
+      setMessage(data.mensagem || `Comanda #${data.comanda.numero} aberta pelo CPF`);
+      setError('');
+    },
+    onError: (err: { message?: string; response?: { data?: { message?: string } } }) => {
+      setError(err.response?.data?.message || err.message || 'Falha ao consultar CPF');
     },
   });
 
@@ -214,7 +266,8 @@ export function PosPage() {
     onSuccess: (data) => {
       setCartao(null);
       setComanda(data.comanda);
-      setMessage(`Venda avulsa #${data.comanda.numero} aberta`);
+      setVisitQr(null);
+      setMessage(`Venda avulsa #${data.comanda.numero} aberta · pague na hora`);
       setError('');
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
@@ -239,9 +292,43 @@ export function PosPage() {
   });
 
   const removeItemMutation = useMutation({
-    mutationFn: async (itemId: string) =>
-      (await api.delete(`/comandas/${comanda!.id}/items/${itemId}`)).data,
-    onSuccess: (data) => setComanda(data),
+    mutationFn: async (item: Comanda['itens'][number]) =>
+      (await api.delete(`/comandas/${comanda!.id}/items/${item.id}`)).data,
+    onSuccess: (data, item) => {
+      setComanda(data);
+      setUndoItem({
+        produto_id: item.produto_id,
+        qtd: item.qtd,
+        nome: item.nome,
+      });
+      setMessage(`${item.nome} retirado da comanda`);
+    },
+  });
+
+  const qtyMutation = useMutation({
+    mutationFn: async ({ itemId, qtd }: { itemId: string; qtd: number }) =>
+      (await api.patch(`/comandas/${comanda!.id}/items/${itemId}`, { qtd })).data,
+    onSuccess: (data) => {
+      setComanda(data);
+      setUndoItem(null);
+    },
+    onError: (err: { response?: { data?: { message?: string } } }) => {
+      setError(err.response?.data?.message || 'Não foi possível alterar a quantidade');
+    },
+  });
+
+  const undoMutation = useMutation({
+    mutationFn: async () =>
+      (
+        await api.post(`/comandas/${comanda!.id}/items`, {
+          itens: [{ produto_id: undoItem!.produto_id, qtd: undoItem!.qtd }],
+        })
+      ).data,
+    onSuccess: (data) => {
+      setComanda(data);
+      setUndoItem(null);
+      setMessage('Item devolvido à comanda');
+    },
   });
 
   const payIntentMutation = useMutation({
@@ -286,18 +373,6 @@ export function PosPage() {
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
       setError(err.response?.data?.message || 'Não foi possível fechar a conta');
-    },
-  });
-
-  const releaseMutation = useMutation({
-    mutationFn: async (uidNfc: string) =>
-      (await api.post('/exit/release', { uid_nfc: uidNfc })).data,
-    onSuccess: () => {
-      setMessage('Cartão/pulseira liberado');
-      resetPos();
-    },
-    onError: (err: { response?: { data?: { message?: string } } }) => {
-      setError(err.response?.data?.message || 'Não foi possível liberar o cartão');
     },
   });
 
@@ -362,9 +437,11 @@ export function PosPage() {
   function resetPos() {
     setComanda(null);
     setCartao(null);
+    setVisitQr(null);
     setPayOpen(false);
     setIntent(null);
-    setMessage('Aproxime a pulseira ou abra uma venda avulsa');
+    setUndoItem(null);
+    setMessage('NFC, CPF, QR Code ou venda avulsa');
     setError('');
   }
 
@@ -393,7 +470,11 @@ export function PosPage() {
   return (
     <div className="flex h-dvh flex-col bg-slate-950 text-slate-100">
       <header className="flex shrink-0 items-center gap-2 border-b border-slate-800 bg-slate-950 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-        {can(user?.role_normalized ?? user?.role, 'reports.view') && (
+        {can(
+          user?.role_normalized ?? user?.role,
+          'reports.view',
+          !!impersonateTenantId,
+        ) && (
           <Link
             to="/"
             className="rounded-xl border border-slate-800 bg-slate-900 p-2.5 text-slate-300"
@@ -405,19 +486,21 @@ export function PosPage() {
         <div className="min-w-0 flex-1">
           <p className="truncate text-base font-bold text-amber-400">PDV Cashless</p>
           <p className="truncate text-[11px] uppercase tracking-wide text-slate-500">
-            Terminal {terminalLabel} · pulseira ou venda avulsa
+            Terminal {terminalLabel} · {phoneSale ? 'CPF, QR ou NFC' : 'NFC, CPF, QR ou avulsa'}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setNfcListening((v) => !v)}
-          className={`inline-flex min-h-12 items-center gap-2 rounded-xl px-4 text-sm font-bold ${
-            nfcListening ? 'bg-emerald-500 text-slate-900' : 'bg-slate-800 text-slate-200'
-          }`}
-        >
-          <Nfc size={18} />
-          {nfcListening ? 'NFC' : 'NFC'}
-        </button>
+        {nfcAvailable && (
+          <button
+            type="button"
+            onClick={() => setNfcListening((v) => !v)}
+            className={`inline-flex min-h-12 items-center gap-2 rounded-xl px-4 text-sm font-bold ${
+              nfcListening ? 'bg-emerald-500 text-slate-900' : 'bg-slate-800 text-slate-200'
+            }`}
+          >
+            <Nfc size={18} />
+            NFC
+          </button>
+        )}
       </header>
 
       {(message || error) && (
@@ -438,7 +521,8 @@ export function PosPage() {
               onChange={(e) => setUid(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleTap()}
               className="min-h-14 flex-1 rounded-2xl border border-slate-700 bg-slate-900 px-4 font-mono text-base"
-              placeholder="UID, pulseira ou QR Code"
+              placeholder="UID NFC, QR Code ou CPF"
+              aria-label="UID NFC, QR Code ou CPF"
             />
             <button
               type="button"
@@ -446,30 +530,51 @@ export function PosPage() {
               disabled={tapMutation.isPending}
               className="min-h-14 min-w-24 rounded-2xl bg-amber-500 px-5 text-base font-bold text-slate-900 disabled:opacity-50"
             >
-              {tapMutation.isPending ? '...' : 'Ler'}
+              {tapMutation.isPending ? '...' : 'NFC'}
             </button>
             <button
               type="button"
               onClick={() => {
-                const walkInOpen =
-                  comanda &&
-                  comanda.modalidade === 'avulsa' &&
-                  (comanda.status === 'open' || comanda.status === 'pending_payment');
-                if (walkInOpen) {
-                  setMessage(`Venda avulsa #${comanda.numero} em andamento`);
-                  setError('');
+                const typed = (cpf || uid).replace(/\D/g, '');
+                if (typed.length !== 11) {
+                  setError('Informe o CPF com 11 dígitos');
                   return;
                 }
-                walkInMutation.mutate();
+                cpfMutation.mutate(typed);
               }}
-              disabled={walkInMutation.isPending}
-              className="min-h-14 rounded-2xl bg-teal-600 px-4 text-sm font-bold text-white disabled:opacity-50"
+              disabled={cpfMutation.isPending}
+              className="min-h-14 rounded-2xl bg-indigo-600 px-4 text-sm font-bold text-white disabled:opacity-50"
             >
-              {walkInMutation.isPending ? '...' : 'Avulsa'}
+              {cpfMutation.isPending ? '...' : 'CPF'}
             </button>
+            {!phoneSale && (
+              <button
+                type="button"
+                onClick={() => {
+                  const walkInOpen =
+                    comanda &&
+                    comanda.modalidade === 'avulsa' &&
+                    (comanda.status === 'open' || comanda.status === 'pending_payment');
+                  if (walkInOpen) {
+                    setMessage(`Venda avulsa #${comanda.numero} em andamento`);
+                    setError('');
+                    return;
+                  }
+                  walkInMutation.mutate();
+                }}
+                disabled={walkInMutation.isPending}
+                className="min-h-14 rounded-2xl bg-teal-600 px-4 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {walkInMutation.isPending ? '...' : 'Avulsa'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
+                if (cameraAvailable) {
+                  setScanOpen(true);
+                  return;
+                }
                 if (!uid.trim()) {
                   setError('Digite ou cole o QR Code');
                   return;
@@ -483,18 +588,41 @@ export function PosPage() {
             </button>
           </div>
 
+          <label className="mb-3 block text-xs text-slate-400">
+            CPF do cliente
+            <input
+              value={cpf}
+              onChange={(e) => setCpf(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const typed = cpf.replace(/\D/g, '');
+                  if (typed.length === 11) cpfMutation.mutate(typed);
+                }
+              }}
+              className="mt-1 min-h-12 w-full rounded-2xl border border-slate-700 bg-slate-900 px-4 text-base"
+              inputMode="numeric"
+            />
+          </label>
+
           {cartao ? (
             <p className="mb-2 truncate text-sm text-slate-400">
               {cartao.nome || 'Cliente'} · {cartao.uid} · saldo R${' '}
               {Number(cartao.saldo_disponivel).toFixed(2)}
             </p>
           ) : comanda?.modalidade === 'avulsa' ? (
-            <p className="mb-2 truncate text-sm text-slate-400">Venda avulsa · sem pulseira</p>
-          ) : comanda?.modalidade === 'cpf' ? (
             <p className="mb-2 truncate text-sm text-slate-400">
-              {comanda.cliente_nome || 'Cliente'} · identificado pelo CPF
+              Venda avulsa · sem cliente · paga na hora, sem baixa na saída
+            </p>
+          ) : comanda?.modalidade === 'cpf' || comanda?.modalidade === 'qr' ? (
+            <p className="mb-2 truncate text-sm text-slate-400">
+              {comanda.cliente_nome || 'Cliente'} · CPF/QR · baixa na saída
             </p>
           ) : null}
+          {visitQr && comanda?.modalidade !== 'avulsa' && (
+            <p className="mb-2 break-all font-mono text-[11px] text-slate-500">
+              QR da visita: {visitQr}
+            </p>
+          )}
 
           <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
             {categories.map((cat) => (
@@ -541,7 +669,9 @@ export function PosPage() {
           </div>
           {!comanda && (
             <p className="mt-2 text-center text-sm text-slate-500">
-              Aproxime a pulseira, use QR/CPF no cadastro ou toque em Avulsa
+              {phoneSale
+                ? 'No celular: CPF, QR ou NFC. Venda avulsa fica na maquininha, que imprime a ficha.'
+                : 'NFC, CPF, QR Code da entrada ou Avulsa'}
             </p>
           )}
         </section>
@@ -572,29 +702,69 @@ export function PosPage() {
             {comanda?.itens.map((item) => (
               <div
                 key={item.id}
-                className="flex items-center justify-between rounded-xl bg-slate-800 px-3 py-2.5"
+                className="rounded-xl bg-slate-800 px-3 py-2.5"
               >
-                <div className="min-w-0">
-                  <p className="truncate font-medium">
-                    {item.qtd}x {item.nome}
-                  </p>
-                  <p className="text-xs text-slate-400">R$ {Number(item.preco_unit).toFixed(2)}</p>
-                </div>
-                <div className="ml-2 flex items-center gap-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{item.nome}</p>
+                    <p className="text-xs text-slate-400">
+                      R$ {Number(item.preco_unit).toFixed(2)} cada
+                    </p>
+                  </div>
                   <span className="font-semibold">R$ {Number(item.total).toFixed(2)}</span>
-                  {canAddItems && (
+                </div>
+                {canAddItems && (
+                  <div className="mt-2 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={qtyMutation.isPending || removeItemMutation.isPending}
+                        onClick={() => {
+                          if (item.qtd <= 1) {
+                            removeItemMutation.mutate(item);
+                            return;
+                          }
+                          qtyMutation.mutate({ itemId: item.id, qtd: item.qtd - 1 });
+                        }}
+                        className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-700 text-slate-100"
+                        aria-label={`Tirar 1 ${item.nome}`}
+                      >
+                        <Minus size={16} />
+                      </button>
+                      <span className="min-w-8 text-center text-base font-bold tabular-nums">
+                        {item.qtd}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={addItemMutation.isPending}
+                        onClick={() => addItemMutation.mutate(item.produto_id)}
+                        className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-500 text-slate-900"
+                        aria-label={`Adicionar 1 ${item.nome}`}
+                      >
+                        <Plus size={16} />
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => removeItemMutation.mutate(item.id)}
-                      className="p-2 text-red-400"
-                      aria-label="Remover"
+                      disabled={removeItemMutation.isPending}
+                      onClick={() => removeItemMutation.mutate(item)}
+                      className="text-xs font-semibold text-red-400"
                     >
-                      <Trash2 size={16} />
+                      Retirar
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             ))}
+            {undoItem && comanda?.status === 'open' && (
+              <button
+                type="button"
+                onClick={() => undoMutation.mutate()}
+                className="w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-300"
+              >
+                Desfazer retirada de {undoItem.nome}
+              </button>
+            )}
           </div>
 
           <div className="border-t border-slate-800 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
@@ -619,15 +789,15 @@ export function PosPage() {
             >
               {closeMutation.isPending ? 'Fechando...' : 'FECHAR E PAGAR'}
             </button>
-            {isPaid && comanda?.card_uid && (
-              <button
-                type="button"
-                disabled={releaseMutation.isPending}
-                onClick={() => releaseMutation.mutate(comanda.card_uid!)}
-                className="mt-2 min-h-12 w-full rounded-2xl bg-amber-500 text-base font-bold text-slate-900 disabled:opacity-50"
-              >
-                {releaseMutation.isPending ? 'Liberando...' : 'Liberar cartão / pulseira'}
-              </button>
+            {isPaid && comanda?.modalidade === 'avulsa' && (
+              <p className="mt-2 text-center text-xs text-slate-400">
+                Venda avulsa quitada. Não precisa de baixa na saída.
+              </p>
+            )}
+            {isPaid && comanda?.exige_saida !== false && comanda?.modalidade !== 'avulsa' && (
+              <p className="mt-2 text-center text-xs text-amber-200">
+                Conta paga. A baixa da visita é feita na saída com NFC, CPF ou QR Code.
+              </p>
             )}
           </div>
         </aside>
@@ -760,6 +930,15 @@ export function PosPage() {
           </div>
         </div>
       )}
+      <QrScanner
+        open={scanOpen}
+        onClose={() => setScanOpen(false)}
+        onDetect={(value) => {
+          setScanOpen(false);
+          setUid(value);
+          qrMutation.mutate(value);
+        }}
+      />
     </div>
   );
 }

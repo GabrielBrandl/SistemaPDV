@@ -85,6 +85,16 @@
             android:backgroundTint="@color/amber"
             android:textColor="@color/bg" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnFaleConosco"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="12dp"
+            android:backgroundTint="@color/surface"
+            android:text="@string/btn_fale_conosco"
+            android:textColor="@color/text"
+            android:textSize="16sp" />
+
         <TextView
             android:id="@+id/txtError"
             android:layout_width="match_parent"

@@ -5,6 +5,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val getnetSdkAars = file("libs").listFiles()
+    ?.filter { it.isFile && it.name.startsWith("libposdigital") && it.extension == "aar" }
+    .orEmpty()
+val hasGetnetSdk = getnetSdkAars.isNotEmpty()
+
 android {
     namespace = "com.pdvcashless"
     // compileSdk 34 exigido pelas deps AndroidX; targetSdk do flavor cielo = 29
@@ -15,15 +20,16 @@ android {
         applicationId = "com.pdvcashless"
         minSdk = 24
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.0.5"
-        // Produção EasyPanel (maquininha). Emulador local: http://10.0.2.2:3001/api/v1
-        buildConfigField("String", "API_BASE_URL", "\"https://sistema-pdv.129-121-39-17.sslip.io/api/v1\"")
+        versionCode = 7
+        versionName = "1.0.6"
+        // Produção da empresa. Emulador local: http://10.0.2.2:3001/api/v1
+        buildConfigField("String", "API_BASE_URL", "\"https://pdv.pyrou.com.br/api/v1\"")
         buildConfigField("String", "PAGBANK_ACTIVATION_CODE", "\"\"")
         buildConfigField("String", "CIELO_CLIENT_ID", "\"\"")
         buildConfigField("String", "CIELO_ACCESS_TOKEN", "\"\"")
         buildConfigField("boolean", "HAS_CIELO", "false")
         buildConfigField("boolean", "HAS_MERCADOPAGO", "false")
+        buildConfigField("boolean", "HAS_GETNET", "false")
         buildConfigField("String", "PAYMENT_PROVIDER", "\"demo\"")
     }
 
@@ -37,6 +43,7 @@ android {
             buildConfigField("boolean", "HAS_PLUGPAG", "false")
             buildConfigField("boolean", "HAS_CIELO", "false")
             buildConfigField("boolean", "HAS_MERCADOPAGO", "false")
+            buildConfigField("boolean", "HAS_GETNET", "false")
             buildConfigField("String", "PAYMENT_PROVIDER", "\"demo\"")
         }
         create("pagbank") {
@@ -45,6 +52,7 @@ android {
             buildConfigField("boolean", "HAS_PLUGPAG", "true")
             buildConfigField("boolean", "HAS_CIELO", "false")
             buildConfigField("boolean", "HAS_MERCADOPAGO", "false")
+            buildConfigField("boolean", "HAS_GETNET", "false")
             buildConfigField("String", "PAYMENT_PROVIDER", "\"pagbank\"")
         }
         create("cielo") {
@@ -62,6 +70,7 @@ android {
             buildConfigField("boolean", "HAS_PLUGPAG", "false")
             buildConfigField("boolean", "HAS_CIELO", "true")
             buildConfigField("boolean", "HAS_MERCADOPAGO", "false")
+            buildConfigField("boolean", "HAS_GETNET", "false")
             buildConfigField("String", "PAYMENT_PROVIDER", "\"cielo\"")
             val propsFile = rootProject.file("keystore.properties")
             val props = Properties()
@@ -85,7 +94,21 @@ android {
             buildConfigField("boolean", "HAS_PLUGPAG", "false")
             buildConfigField("boolean", "HAS_CIELO", "false")
             buildConfigField("boolean", "HAS_MERCADOPAGO", "true")
+            buildConfigField("boolean", "HAS_GETNET", "false")
             buildConfigField("String", "PAYMENT_PROVIDER", "\"mercadopago\"")
+        }
+        create("getnet") {
+            dimension = "store"
+            applicationId = "br.com.pyrou.sistemapdv.getnet"
+            minSdk = 24
+            targetSdk = 34
+            versionNameSuffix = ""
+            buildConfigField("boolean", "DEMO_PAYMENT", "false")
+            buildConfigField("boolean", "HAS_PLUGPAG", "false")
+            buildConfigField("boolean", "HAS_CIELO", "false")
+            buildConfigField("boolean", "HAS_MERCADOPAGO", "false")
+            buildConfigField("boolean", "HAS_GETNET", "true")
+            buildConfigField("String", "PAYMENT_PROVIDER", "\"getnet\"")
         }
     }
 
@@ -159,6 +182,10 @@ android {
         getByName("mercadopago") {
             java.srcDir("src/mercadopago/java")
         }
+        getByName("getnet") {
+            java.srcDir("src/getnet/java")
+            java.srcDir(if (hasGetnetSdk) "src/getnetSdk/java" else "src/getnetNoSdk/java")
+        }
     }
 }
 
@@ -179,4 +206,16 @@ dependencies {
 
     // Só no flavor pagbank (terminal Moderninha / SmartPOS)
     "pagbankImplementation"("br.com.uol.pagseguro.plugpagservice.wrapper:wrapper:1.35.0")
+
+    // SDK de hardware Getnet (Mifare / serial). Baixe no Portal Get Store → Downloads.
+    if (hasGetnetSdk) {
+        getnetSdkAars.forEach { aar ->
+            "getnetImplementation"(files(aar))
+        }
+    } else {
+        logger.warn(
+            "Flavor getnet: coloque libposdigital-*.aar em android/app/libs/ " +
+                "(Portal Get Store → Downloads → SDK de Hardware). Sem o AAR o NFC usa fallback Android.",
+        )
+    }
 }

@@ -19,6 +19,7 @@ import {
   ShoppingBag,
   Store,
   Tags,
+  UserRound,
   UserPlus,
   Users,
   Wallet,
@@ -27,16 +28,22 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../store/auth';
 import { logoutRemote } from '../services/api';
-import { NAV_BY_PERMISSION, can, normalizeRole } from '../shared/permissions';
+import { NAV_GROUPS, can, normalizeRole } from '../shared/permissions';
 
 const COLLAPSE_KEY = 'pdv-sidebar-collapsed';
 
 type NavItem = { to: string; label: string; icon: LucideIcon };
+type NavSection = { id: string; label: string; items: NavItem[] };
 
 const NAV_ICONS: Record<string, LucideIcon> = {
   '/platform': LayoutDashboard,
   '/tenants': Building2,
+  '/platform/empresas': Building2,
+  '/platform/leads': Users,
+  '/t/caixa': Wallet,
+  '/t/cadastro': UserPlus,
   '/precos': Tags,
+  '/platform/conta': UserRound,
   '/equipe': Users,
   '/billing': Wallet,
   '/admin': Shield,
@@ -56,8 +63,6 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   '/fiscal': Package,
   '/integrations': Plug,
 };
-
-const CASH_NAV = { to: '/t/caixa', label: 'Caixa', icon: Wallet };
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const user = useAuthStore((s) => s.user);
@@ -104,17 +109,25 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const roleKey = user?.role_normalized ?? user?.role;
   const isSuper = normalizeRole(roleKey) === 'platform_admin';
+  const impersonating = isSuper && !!impersonateTenantId;
 
-  const links: NavItem[] = [
-    ...NAV_BY_PERMISSION.filter((item) => can(roleKey, item.permission)).map(
-      (item) => ({
-        to: item.to,
-        label: item.label,
-        icon: NAV_ICONS[item.to] ?? Package,
-      }),
-    ),
-    ...(can(roleKey, 'cash.open') ? [CASH_NAV] : []),
-  ];
+  const groups: NavSection[] = NAV_GROUPS.filter((group) => {
+    if (group.id === 'plataforma') return isSuper && !impersonating;
+    if (impersonating) return true;
+    return !isSuper;
+  })
+    .map((group) => ({
+      id: group.id,
+      label: group.label,
+      items: group.items
+        .filter((item) => can(roleKey, item.permission, impersonating))
+        .map((item) => ({
+          to: item.to,
+          label: item.label,
+          icon: NAV_ICONS[item.to] ?? Package,
+        })),
+    }))
+    .filter((group) => group.items.length > 0);
   const exitTenant = () => {
     setImpersonateTenantId(null);
     navigate('/platform');
@@ -130,7 +143,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       {/* Desktop */}
       <div className="sticky top-0 hidden h-dvh shrink-0 md:block">
         <Sidebar
-          links={links}
+          groups={groups}
           isSuper={isSuper}
           collapsed={collapsed}
           onToggleCollapse={() => setCollapsed((v) => !v)}
@@ -154,7 +167,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           />
           <div className="absolute inset-y-0 left-0 w-[min(18rem,88vw)] shadow-2xl">
             <Sidebar
-              links={links}
+              groups={groups}
               isSuper={isSuper}
               collapsed={false}
               showClose
@@ -210,7 +223,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 function Sidebar({
-  links,
+  groups,
   isSuper,
   collapsed,
   onToggleCollapse,
@@ -224,7 +237,7 @@ function Sidebar({
   onExitTenant,
   onLogout,
 }: {
-  links: NavItem[];
+  groups: NavSection[];
   isSuper: boolean;
   collapsed: boolean;
   onToggleCollapse?: () => void;
@@ -299,19 +312,30 @@ function Sidebar({
         </div>
       </div>
 
-      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain">
-        {links.map(({ to, label, icon: Icon }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={to === '/' || to === '/platform'}
-            title={label}
-            className={linkClass}
-            onClick={onNavigate}
-          >
-            <Icon size={18} className="shrink-0" />
-            {!collapsed && <span className="truncate">{label}</span>}
-          </NavLink>
+      <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain">
+        {groups.map((group) => (
+          <div key={group.id}>
+            {!collapsed && (
+              <p className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                {group.label}
+              </p>
+            )}
+            <div className="space-y-1">
+              {group.items.map(({ to, label, icon: Icon }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  end={to === '/' || to === '/platform'}
+                  title={label}
+                  className={linkClass}
+                  onClick={onNavigate}
+                >
+                  <Icon size={18} className="shrink-0" />
+                  {!collapsed && <span className="truncate">{label}</span>}
+                </NavLink>
+              ))}
+            </div>
+          </div>
         ))}
       </nav>
 
@@ -335,7 +359,7 @@ function Sidebar({
             }`}
             title="Sair do tenant"
           >
-            {collapsed ? '↩' : 'Sair do tenant'}
+            {collapsed ? '↩' : 'Sair da empresa'}
           </button>
         )}
         <button

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
-import { IsNumber, IsOptional, IsString, IsUUID, Min } from 'class-validator';
+import { IsEnum, IsNumber, IsOptional, IsString, IsUUID, Min } from 'class-validator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PermissionsGuard, RequirePermission } from '../common/guards/permissions.guard';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
@@ -25,13 +25,18 @@ class CloseCashDto {
   @IsNumber()
   @Min(0)
   contado: number;
+
+  @IsOptional()
+  @IsString()
+  motivo?: string;
 }
 
 class MovementDto {
-  @IsString()
+  @IsEnum(CashMovementType)
   tipo: CashMovementType;
 
   @IsNumber()
+  @Min(0.01)
   valor: number;
 
   @IsOptional()
@@ -58,6 +63,15 @@ export class CashController {
     return this.cashService.getOpen(tenantId, eventId, pdvId);
   }
 
+  @Get('last')
+  @RequirePermission('cash.open')
+  getLast(
+    @TenantId() tenantId: string,
+    @Query('event_id') eventId: string,
+  ) {
+    return this.cashService.getLastClosed(tenantId, eventId);
+  }
+
   @Post('open')
   @RequirePermission('cash.open')
   open(
@@ -81,7 +95,13 @@ export class CashController {
     @Param('id') id: string,
     @Body() dto: CloseCashDto,
   ) {
-    return this.cashService.close(tenantId, id, user.id, dto.contado);
+    return this.cashService.close(
+      tenantId,
+      id,
+      user.id,
+      dto.contado,
+      dto.motivo,
+    );
   }
 
   @Get(':id/movements')
@@ -98,8 +118,7 @@ export class CashController {
     @Param('id') id: string,
     @Body() dto: MovementDto,
   ) {
-    void tenantId;
-    return this.cashService.addMovement(id, {
+    return this.cashService.addMovement(tenantId, id, {
       tipo: dto.tipo,
       valor: dto.valor,
       forma: dto.forma,

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, LogOut, Nfc, ShieldAlert, XCircle } from 'lucide-react';
+import { CheckCircle2, LogOut, Nfc, QrCode, ShieldAlert, XCircle } from 'lucide-react';
 import api, { logoutRemote } from '../services/api';
 import { useAuthStore } from '../store/auth';
 import { normalizeRole } from '../shared/permissions';
+import { hasCamera, hasWebNfc } from '../shared/device';
+import { QrScanner } from '../components/QrScanner';
 
 type ExitCheck = {
   decisao: 'liberar' | 'bloquear' | 'ja_liberado';
@@ -31,9 +33,12 @@ export function ExitGatePage() {
   const user = useAuthStore((s) => s.user);
   const role = normalizeRole(user?.role_normalized ?? user?.role);
   const queryClient = useQueryClient();
-  const [uid, setUid] = useState('04A3B2112233');
+  const [uid, setUid] = useState('');
   const [check, setCheck] = useState<ExitCheck | null>(null);
-  const [nfcOn, setNfcOn] = useState(false);
+  const [nfcOn, setNfcOn] = useState(() => hasWebNfc());
+  const [scanOpen, setScanOpen] = useState(false);
+  const nfcAvailable = hasWebNfc();
+  const cameraAvailable = hasCamera();
   const [forceNote, setForceNote] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -131,7 +136,10 @@ export function ExitGatePage() {
       <header className="border-b border-slate-800 px-4 py-3 flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-amber-400">Controle de Saída</h1>
-          <p className="text-xs text-slate-400">{user?.name} · verifique pagamento antes de liberar</p>
+          <p className="text-xs text-slate-400">
+            {user?.name} · baixa por NFC, CPF ou QR Code · venda avulsa não passa aqui
+            {!nfcAvailable ? ' · neste aparelho use CPF ou QR' : ''}
+          </p>
         </div>
         <div className="flex gap-2">
           {(role === 'tenant_admin' || role === 'platform_admin') && (
@@ -142,15 +150,17 @@ export function ExitGatePage() {
               Painel Admin
             </a>
           )}
-          <button
-            onClick={() => setNfcOn((v) => !v)}
-            className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm ${
-              nfcOn ? 'bg-emerald-500 text-slate-900' : 'bg-slate-800'
-            }`}
-          >
-            <Nfc size={16} />
-            {nfcOn ? 'NFC ativo' : 'Ativar NFC'}
-          </button>
+          {nfcAvailable && (
+            <button
+              onClick={() => setNfcOn((v) => !v)}
+              className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm ${
+                nfcOn ? 'bg-emerald-500 text-slate-900' : 'bg-slate-800'
+              }`}
+            >
+              <Nfc size={16} />
+              {nfcOn ? 'NFC ativo' : 'Ativar NFC'}
+            </button>
+          )}
           <button
             onClick={() => {
               void logoutRemote().then(() => {
@@ -168,14 +178,28 @@ export function ExitGatePage() {
       <main className="max-w-5xl mx-auto p-4 grid grid-cols-1 lg:grid-cols-5 gap-4">
         <section className="lg:col-span-3 space-y-4">
           <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <label className="text-sm text-slate-400">Aproxime ou digite o UID do cartão</label>
-            <div className="flex gap-2 mt-2">
+            <label className="text-sm text-slate-400" htmlFor="saida-identificacao">
+              Aproxime o NFC, leia o QR da visita ou digite o CPF
+            </label>
+            <div className="flex flex-wrap gap-2 mt-2">
               <input
+                id="saida-identificacao"
                 value={uid}
                 onChange={(e) => setUid(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleCheck()}
-                className="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 font-mono text-lg"
+                placeholder="UID, QR ou CPF"
+                className="min-w-[12rem] flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 font-mono text-lg"
               />
+              {cameraAvailable && (
+                <button
+                  type="button"
+                  onClick={() => setScanOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 font-bold text-white"
+                >
+                  <QrCode size={18} />
+                  QR
+                </button>
+              )}
               <button
                 onClick={handleCheck}
                 disabled={checkMutation.isPending}
@@ -275,7 +299,7 @@ export function ExitGatePage() {
                   disabled={releaseMutation.isPending}
                   className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-bold py-4 text-lg"
                 >
-                  Liberar saída e recolher cartão
+                  Liberar saída / dar baixa na visita
                 </button>
               )}
 
@@ -368,6 +392,15 @@ export function ExitGatePage() {
           </div>
         </aside>
       </main>
+      <QrScanner
+        open={scanOpen}
+        onClose={() => setScanOpen(false)}
+        onDetect={(value) => {
+          setScanOpen(false);
+          setUid(value);
+          checkMutation.mutate(value);
+        }}
+      />
     </div>
   );
 }
